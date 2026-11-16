@@ -1,0 +1,102 @@
+"""Latency report and S1 gate verdict from sessions' events.jsonl (ADR-003 R10).
+
+    uv run --project server server/scripts/latency_report.py \\
+        data/blobs/sessions/<id>/events.jsonl [...]
+
+Several files are pooled. The first reply of each session (the greeting) is skipped.
+Gate: p50(total_ms) < 1500 over >= 20 replies, with >= 5 user answers of 30 s or more.
+"""
+
+import statistics
+import sys
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from mockint.domain.events import AgentTurnEvent, MetricsEvent, UserTurnEvent, parse_event
+
+GATE_P50_MS = 1500.0
+MIN_TURNS = 20
+MIN_LONG_ANSWERS = 5
+LONG_ANSWER_MS = 30_000
+FIELDS = ("total_ms", "end_of_turn_ms", "stt_ms", "llm_ttft_ms", "tts_ttfb_ms")
+
+
+@dataclass
+class Sample:
+    metrics: list[MetricsEvent] = field(default_factory=list)
+    long_answers: int = 0
+
+
+def collect(paths: Iterable[Path]) -> Sample:
+    sample = Sample()
+    for path in paths:
+        events = [parse_event(line) for line in path.read_bytes().splitlines() if line.strip()]
+        metrics = [e for e in events if isinstance(e, MetricsEvent)]
+        sample.metrics.extend(metrics[1:])  # skip the greeting
+        sample.long_answers += sum(1 for ms in answer_lengths_ms(events) if ms >= LONG_ANSWER_MS)
+    return sample
+
+
+def answer_lengths_ms(events: Iterable[object]) -> list[int]:
+    """One answer = consecutive user turns until the interviewer speaks (LiveKit may
+    commit a long answer as several turns)."""
+    lengths: list[int] = []
+    start: int | None = None
+    end = 0
+    for e in events:
+        if isinstance(e, UserTurnEvent):
+            start = e.payload.started_ms if start is None else start
+            end = e.payload.ended_ms
+        elif isinstance(e, AgentTurnEvent) and start is not None:
+            lengths.append(end - start)
+            start = None
+    if start is not None:
+        lengths.append(end - start)
+    return lengths
+
+
+def percentile(values: Sequence[float], q: float) -> float:
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    return statistics.quantiles(ordered, n=100, method="inclusive")[round(q) - 1]
+
+
+def report(sample: Sample) -> tuple[str, bool]:
+    rows = sample.metrics
+    lines = [f"{'metric':<16}{'n':>5}{'p50':>10}{'p95':>10}"]
+    for name in FIELDS:
+        values = [v for r in rows if (v := getattr(r.payload, name)) is not None]
+        if values:
+            lines.append(
+                f"{name:<16}{len(values):>5}{percentile(values, 50):>10.0f}"
+                f"{percentile(values, 95):>10.0f}"
+            )
+    lines.append(f"long answers (>= {LONG_ANSWER_MS // 1000} s): {sample.long_answers}")
+
+    totals = [r.payload.total_ms for r in rows if r.payload.total_ms is not None]
+    missing = []
+    if len(totals) < MIN_TURNS:
+        missing.append(f"{len(totals)}/{MIN_TURNS} replies")
+    if sample.long_answers < MIN_LONG_ANSWERS:
+        missing.append(f"{sample.long_answers}/{MIN_LONG_ANSWERS} long answers")
+    passed = not missing and percentile(totals, 50) < GATE_P50_MS
+    verdict = "PASS" if passed else "FAIL"
+    if missing:
+        verdict = "INCONCLUSIVE: " + ", ".join(missing)
+    lines.append(f"gate p50(total_ms) < {GATE_P50_MS:.0f} ms: {verdict}")
+    return "\n".join(lines), passed
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    text, _ = report(collect(Path(a) for a in argv))
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -866,7 +866,7 @@ export interface components {
             end_ms: number;
             /**
              * Start Ms
-             * @description Offset from the session start
+             * @description Offset in ms: from the clip start in BatchSTT results, from the session start inside session events
              */
             start_ms: number;
             /** Text */

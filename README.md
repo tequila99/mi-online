@@ -22,9 +22,9 @@ infra/       конфиги для docker-compose
 
 ```bash
 cp .env.example .env              # задать LIVEKIT_API_SECRET (≥ 32 символов)
-(cd server && uv sync)
+(cd server && uv sync --extra agent)
 (cd web && pnpm install)
-make up                           # Postgres :5433, LiveKit :7880, API :8000
+make up                           # Postgres :5433, LiveKit :7880, API :8000, speaches :8100 (GPU)
 (cd web && pnpm dev)              # http://localhost:5173, /api проксируется на :8000
 ```
 
@@ -32,10 +32,14 @@ make up                           # Postgres :5433, LiveKit :7880, API :8000
 
 | Команда | Что делает |
 |---|---|
-| `make up` / `make down` | Поднять или остановить Postgres, LiveKit и API |
+| `make up` / `make down` | Поднять или остановить Postgres, LiveKit, API и speaches |
 | `make contracts` | Выгрузить `contracts/openapi.json` и сгенерировать `web/src/api/schema.d.ts` |
 | `make contracts-check` | Проверить, что контракты соответствуют моделям сервера |
 | `make check` | ruff, mypy, import-linter, pytest, contracts-check, eslint, vue-tsc, vitest |
+| `make agent-download` | Один раз: модели VAD и детектора конца реплики |
+| `make agent-console MIC=… SPEAKER=…` | Голосовой диалог с агентом прямо в терминале (нужен `libportaudio2`). Устройства — по id или части имени из `make agent-devices`; без `MIC` берётся системный вход по умолчанию |
+| `make agent-dev` + `make dev-token` | Агент в комнатах LiveKit; подключение через [Agents Playground](https://agents-playground.livekit.io) |
+| `make latency SESSIONS="data/blobs/sessions/*/events.jsonl"` | p50/p95 задержки и вердикт по гейту S1 |
 
 После изменения Pydantic-моделей API нужно выполнить `make contracts`, иначе `make check` упадёт.
 

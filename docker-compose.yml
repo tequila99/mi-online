@@ -50,5 +50,33 @@ services:
       postgres:
         condition: service_healthy
 
+  # Local STT (faster-whisper) and TTS (Kokoro) behind an OpenAI-compatible API (ADR-003 R1).
+  speaches:
+    image: ghcr.io/speaches-ai/speaches:0.9.0-rc.3-cuda-12.6.3
+    environment:
+      STT_MODEL_TTL: "-1"  # never unload: a cold model would spike latency
+      TTS_MODEL_TTL: "-1"
+      WHISPER__COMPUTE_TYPE: int8_float16
+      PRELOAD_MODELS: '["${STT_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}", "${TTS_MODEL:-speaches-ai/Kokoro-82M-v1.0-ONNX}"]'
+    ports:
+      - "127.0.0.1:8100:8000"
+    volumes:
+      - hf-cache:/home/ubuntu/.cache/huggingface/hub
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 120s
+      retries: 10
+
 volumes:
   pgdata:
+  hf-cache:
+    name: mockint_hf-cache  # shared with the S1 smoke test, models already downloaded

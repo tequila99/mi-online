@@ -5,8 +5,14 @@ from mockint.domain.transcript import Transcript
 
 @runtime_checkable
 class BatchSTT(Protocol):
-    """Recognise a finished audio clip (re-transcription, Telegram voice messages)."""
+    """Recognise a finished audio clip (live-loop segments, re-transcription, Telegram voice).
 
-    async def transcribe(self, audio: bytes, *, language: str, verbatim: bool = True) -> Transcript:
-        """``verbatim`` keeps fillers and grammar errors: the report depends on them."""
+    Word offsets in the result are relative to the clip start.
+    """
+
+    async def transcribe(
+        self, audio: bytes, *, language: str | None = None, verbatim: bool = True
+    ) -> Transcript:
+        """``language=None`` auto-detects it. ``verbatim`` keeps fillers and grammar errors:
+        the report depends on them."""
         ...

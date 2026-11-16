@@ -1449,7 +1449,7 @@
             "type": "integer"
           },
           "start_ms": {
-            "description": "Offset from the session start",
+            "description": "Offset in ms: from the clip start in BatchSTT results, from the session start inside session events",
             "minimum": 0.0,
             "title": "Start Ms",
             "type": "integer"

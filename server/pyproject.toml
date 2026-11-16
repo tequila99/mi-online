@@ -9,14 +9,17 @@ dependencies = [
     "pydantic>=2.14",
     "pydantic-settings>=2.16",
     "python-multipart>=0.0.20",
+    "httpx2>=2.16",
 ]
 
 [project.scripts]
 mockint-api = "mockint.bootstrap.api_app:main"
 
 [project.optional-dependencies]
-# Live voice agent: livekit-agents, faster-whisper, CUDA libs. Filled in by S1.
-agent = []
+# Live voice agent (S1). STT/TTS run as separate OpenAI-compatible services, so no CUDA here.
+agent = [
+    "livekit-agents[openai,silero,turn-detector]>=1.8.12,<1.9",
+]
 
 [dependency-groups]
 dev = [
@@ -24,7 +27,6 @@ dev = [
     "mypy>=2.4",
     "pytest>=9.2",
     "pytest-asyncio>=1.5",
-    "httpx2>=2.16",
     "import-linter>=2.16",
 ]
 
@@ -53,6 +55,7 @@ plugins = ["pydantic.mypy"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.importlinter]
 root_package = "mockint"
@@ -75,6 +78,12 @@ name = "API and application reach adapters only via bootstrap"
 type = "forbidden"
 source_modules = ["mockint.api", "mockint.application"]
 forbidden_modules = ["mockint.adapters"]
+
+[[tool.importlinter.contracts]]
+name = "Adapters are free of LiveKit (ADR-003)"
+type = "forbidden"
+source_modules = ["mockint.adapters"]
+forbidden_modules = ["livekit"]
 
 [[tool.importlinter.contracts]]
 name = "Core is free of LiveKit and config"

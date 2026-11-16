@@ -7,5 +7,6 @@ from mockint.ports.batch_stt import BatchSTT
 from mockint.ports.blob_store import BlobStore
 from mockint.ports.chat_llm import ChatLLM
 from mockint.ports.pronunciation import PronunciationScorer
+from mockint.ports.session_event_log import SessionEventLog
 
-__all__ = ["BatchSTT", "BlobStore", "ChatLLM", "PronunciationScorer"]
+__all__ = ["BatchSTT", "BlobStore", "ChatLLM", "PronunciationScorer", "SessionEventLog"]

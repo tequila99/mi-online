@@ -19,3 +19,33 @@ class Settings(BaseSettings):
 
     blob_root: Path = Path("./data/blobs")
     default_user_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
+
+    # Voice loop (ADR-003). speaches serves both STT and TTS via an OpenAI-compatible API.
+    speech_base_url: str = "http://localhost:8100/v1"
+    speech_api_key: SecretStr = SecretStr("not-needed")
+    stt_model: str = "deepdml/faster-whisper-large-v3-turbo-ct2"
+    # Language hint for the live loop: skips Whisper language detection (~0.24 s) and its
+    # misfires on accented English. Switching to Russian is detected separately (S4).
+    stt_language: str | None = "en"
+    stt_no_speech_threshold: float = 0.6
+    stt_logprob_threshold: float = -1.0
+    tts_model: str = "speaches-ai/Kokoro-82M-v1.0-ONNX"
+    tts_voice: str = "af_heart"
+    tts_speed: float = 1.0
+    interviewer_model: str = "google/gemini-2.5-flash-lite"
+    # Tried by OpenRouter when the primary model fails, e.g. 429 from a shared upstream pool.
+    interviewer_fallback_models: list[str] = [
+        "google/gemini-3.1-flash-lite",
+        "meta-llama/llama-4-maverick",
+    ]
+
+    vad_min_silence_s: float = 0.35
+    endpointing_min_s: float = 0.5
+    endpointing_max_s: float = 3.0
+    preemptive_generation: bool = True
+
+    # Used when a room carries no SessionConfig in its metadata (before S3 creates sessions).
+    dev_session_config: str = (
+        '{"scope": ["backend", "postgres", "system design"], '
+        '"tech_level": "senior", "language_level": "B2", "duration_min": 15}'
+    )

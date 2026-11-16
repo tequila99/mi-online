@@ -1,6 +1,9 @@
-.PHONY: up down logs contracts contracts-check check check-server check-web
+.PHONY: up down logs contracts contracts-check check check-server check-web \
+	agent-download agent-console agent-devices agent-dev dev-token latency
 
 SERVER := cd server &&
+# Agent tooling runs from the repo root so .env and ./data are shared with docker compose.
+AGENT := uv run --project server --extra agent
 WEB := cd web &&
 
 export HOST_UID := $(shell id -u)
@@ -11,6 +14,7 @@ up:
 	docker compose up -d --build --wait
 	@curl -fsS http://localhost:8000/api/health && echo
 	@curl -fsS -o /dev/null http://localhost:7880 && echo "livekit: ok"
+	@curl -fsS -o /dev/null http://localhost:8100/health && echo "speaches: ok"
 
 down:
 	docker compose down
@@ -20,14 +24,14 @@ logs:
 
 # Regenerate the API contract and the TypeScript types derived from it (ADR-001 R5).
 contracts:
-	$(SERVER) uv run python scripts/export_openapi.py
+	$(SERVER) uv run --extra agent python scripts/export_openapi.py
 	$(WEB) pnpm run --silent gen:api
 
 # Fails when contracts/openapi.json or web/src/api/schema.d.ts lag behind the server models.
 # Regenerates into a temp dir and diffs, so it works regardless of git state.
 contracts-check:
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
-	(cd server && uv run python scripts/export_openapi.py "$$tmp/openapi.json" >/dev/null) || exit 1; \
+	(cd server && uv run --extra agent python scripts/export_openapi.py "$$tmp/openapi.json" >/dev/null) || exit 1; \
 	(cd web && pnpm exec openapi-typescript "$$tmp/openapi.json" -o "$$tmp/schema.d.ts" --silent) || exit 1; \
 	stale=0; \
 	diff -u contracts/openapi.json "$$tmp/openapi.json" || stale=1; \
@@ -38,11 +42,37 @@ contracts-check:
 check: check-server contracts-check check-web
 
 check-server:
-	$(SERVER) uv run ruff check .
-	$(SERVER) uv run ruff format --check .
-	$(SERVER) uv run mypy src scripts tests
-	$(SERVER) uv run lint-imports
-	$(SERVER) uv run pytest -q
+	$(SERVER) uv run --extra agent ruff check .
+	$(SERVER) uv run --extra agent ruff format --check .
+	$(SERVER) uv run --extra agent mypy src scripts tests
+	$(SERVER) uv run --extra agent lint-imports
+	$(SERVER) uv run --extra agent pytest -q
+
+# --- voice agent (S1) -------------------------------------------------------
+# One-off: VAD and turn detector model files.
+agent-download:
+	$(AGENT) -m mockint.bootstrap.agent_worker download-files
+
+# Talk to the agent from this terminal (needs libportaudio2). --record keeps session.ogg.
+# Pick devices by id or name substring: make agent-console MIC="fifine" SPEAKER="fifine"
+agent-console:
+	$(AGENT) -m mockint.bootstrap.agent_worker console --record \
+		$(if $(MIC),--input-device "$(MIC)") $(if $(SPEAKER),--output-device "$(SPEAKER)")
+
+# List audio devices for MIC= / SPEAKER=
+agent-devices:
+	$(AGENT) -m mockint.bootstrap.agent_worker console --list-devices
+
+# Agent worker joining LiveKit rooms; connect with `make dev-token` + Agents Playground.
+agent-dev:
+	$(AGENT) -m mockint.bootstrap.agent_worker dev
+
+dev-token:
+	@$(AGENT) server/scripts/dev_token.py --with-config
+
+# Usage: make latency SESSIONS="data/blobs/sessions/*/events.jsonl"
+latency:
+	$(AGENT) server/scripts/latency_report.py $(SESSIONS)
 
 check-web:
 	$(WEB) pnpm run lint

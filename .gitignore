@@ -27,3 +27,6 @@ data/
 .idea/
 .vscode/
 *.swp
+
+# LiveKit console mode recordings (voice data)
+console-recordings/

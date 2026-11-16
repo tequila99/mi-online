@@ -9,7 +9,11 @@ class Word(TolerantModel):
     """Recognised word. Tolerant: it is embedded in logged events (ADR-001 R6)."""
 
     text: str
-    start_ms: int = Field(ge=0, description="Offset from the session start")
+    start_ms: int = Field(
+        ge=0,
+        description="Offset in ms: from the clip start in BatchSTT results, "
+        "from the session start inside session events",
+    )
     end_ms: int = Field(ge=0)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
