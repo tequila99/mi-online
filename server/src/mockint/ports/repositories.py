@@ -1,0 +1,116 @@
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
+from uuid import UUID
+
+from mockint.domain.records import (
+    CVRecord,
+    LevelHistoryRecord,
+    ReportRecord,
+    ReportStatus,
+    ReportVersionRecord,
+    SessionRecord,
+    SessionStatus,
+    TurnRecord,
+    UserRecord,
+)
+from mockint.domain.session import SessionConfigSnapshot
+
+
+@runtime_checkable
+class UserRepository(Protocol):
+    async def ensure(self, user_id: UUID) -> UserRecord:
+        """Return the user, creating it when missing (the default MVP user)."""
+        ...
+
+
+@runtime_checkable
+class CVRepository(Protocol):
+    async def add(self, cv: CVRecord) -> None: ...
+
+    async def get(self, user_id: UUID, cv_id: UUID) -> CVRecord | None: ...
+
+    async def update_parsed(
+        self, user_id: UUID, cv_id: UUID, *, text: str | None, profile: dict[str, Any] | None
+    ) -> CVRecord | None: ...
+
+
+@runtime_checkable
+class SessionRepository(Protocol):
+    async def create(
+        self, user_id: UUID, config: SessionConfigSnapshot, cv_id: UUID | None = None
+    ) -> SessionRecord: ...
+
+    async def get(self, user_id: UUID, session_id: UUID) -> SessionRecord | None: ...
+
+    async def list_recent(
+        self, user_id: UUID, *, limit: int = 50, offset: int = 0
+    ) -> list[SessionRecord]:
+        """Newest first."""
+        ...
+
+    async def set_status(
+        self,
+        user_id: UUID,
+        session_id: UUID,
+        status: SessionStatus,
+        *,
+        end_reason: str | None = None,
+    ) -> SessionRecord | None:
+        """Stamp ``started_at``/``ended_at`` on the matching transitions."""
+        ...
+
+
+@runtime_checkable
+class TurnRepository(Protocol):
+    async def add(self, turn: TurnRecord) -> None:
+        """Raise ``ValueError`` if ``(session_id, seq)`` already exists."""
+        ...
+
+    async def list_for_session(self, user_id: UUID, session_id: UUID) -> list[TurnRecord]:
+        """Ordered by ``seq``."""
+        ...
+
+
+@runtime_checkable
+class ReportRepository(Protocol):
+    async def get_or_create(self, user_id: UUID, session_id: UUID) -> ReportRecord: ...
+
+    async def get(self, user_id: UUID, session_id: UUID) -> ReportRecord | None: ...
+
+    async def list_recent(
+        self, user_id: UUID, *, limit: int = 50, offset: int = 0
+    ) -> list[ReportRecord]:
+        """Newest first."""
+        ...
+
+    async def set_status(
+        self, user_id: UUID, session_id: UUID, status: ReportStatus, *, partial: bool | None = None
+    ) -> ReportRecord | None: ...
+
+    async def add_version(
+        self,
+        user_id: UUID,
+        session_id: UUID,
+        *,
+        prompt_version: str,
+        model: str,
+        body: dict[str, Any],
+    ) -> ReportVersionRecord:
+        """Append the next version; earlier ones stay for comparison and re-runs."""
+        ...
+
+    async def versions(self, user_id: UUID, session_id: UUID) -> list[ReportVersionRecord]:
+        """Oldest first."""
+        ...
+
+
+@runtime_checkable
+class LevelHistoryRepository(Protocol):
+    async def add_many(self, entries: Sequence[LevelHistoryRecord]) -> None: ...
+
+    async def list_for_user(
+        self, user_id: UUID, *, kind: str | None = None, since: datetime | None = None
+    ) -> list[LevelHistoryRecord]:
+        """Oldest first."""
+        ...

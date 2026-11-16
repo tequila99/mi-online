@@ -1,4 +1,4 @@
-.PHONY: up down logs contracts contracts-check check check-server check-web \
+.PHONY: up down logs migrate migration contracts contracts-check check check-server check-web \
 	agent-download agent-console agent-devices agent-dev dev-token latency
 
 SERVER := cd server &&
@@ -21,6 +21,13 @@ down:
 
 logs:
 	docker compose logs -f
+
+# Apply DB migrations (the api container does it on start). New one: make migration MSG="add x"
+migrate:
+	$(SERVER) uv run alembic upgrade head
+
+migration:
+	$(SERVER) uv run alembic revision --autogenerate -m "$(MSG)"
 
 # Regenerate the API contract and the TypeScript types derived from it (ADR-001 R5).
 contracts:

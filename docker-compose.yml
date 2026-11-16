@@ -38,7 +38,8 @@ services:
     # Host networking like LiveKit: the same localhost addresses as host processes
     # (Postgres :5433, LiveKit :7880) and no bridge->host traffic, which ufw drops.
     network_mode: host
-    command: ["uvicorn", "--factory", "mockint.bootstrap.api_app:create_app", "--host", "127.0.0.1", "--port", "8000"]
+    # Migrations first: the schema must match the code before the API takes requests.
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn --factory mockint.bootstrap.api_app:create_app --host 127.0.0.1 --port 8000"]
     env_file:
       - path: .env
         required: false

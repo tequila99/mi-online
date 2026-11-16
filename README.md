@@ -33,9 +33,10 @@ make up                           # Postgres :5433, LiveKit :7880, API :8000, sp
 | Команда | Что делает |
 |---|---|
 | `make up` / `make down` | Поднять или остановить Postgres, LiveKit, API и speaches |
+| `make migrate` / `make migration MSG="…"` | Применить миграции Alembic (контейнер `api` делает это сам при старте) или сгенерировать новую по моделям `adapters/postgres/tables.py` |
 | `make contracts` | Выгрузить `contracts/openapi.json` и сгенерировать `web/src/api/schema.d.ts` |
 | `make contracts-check` | Проверить, что контракты соответствуют моделям сервера |
-| `make check` | ruff, mypy, import-linter, pytest, contracts-check, eslint, vue-tsc, vitest |
+| `make check` | ruff, mypy, import-linter, pytest (тесты БД идут в `mockint_test` и пропускаются без Postgres), contracts-check, eslint, vue-tsc, vitest |
 | `make agent-download` | Один раз: модели VAD и детектора конца реплики |
 | `make agent-console MIC=… SPEAKER=…` | Голосовой диалог с агентом прямо в терминале (нужен `libportaudio2`). Устройства — по id или части имени из `make agent-devices`; без `MIC` берётся системный вход по умолчанию |
 | `make agent-dev` + `make dev-token` | Агент в комнатах LiveKit; подключение через [Agents Playground](https://agents-playground.livekit.io) |

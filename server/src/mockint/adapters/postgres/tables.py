@@ -1,0 +1,163 @@
+"""SQLAlchemy schema. Migrations live in ``server/alembic``; keep them in step with this file."""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+_NAMING = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=_NAMING)
+
+
+_now = func.now()
+
+
+def _uuid_pk() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+
+def _user_fk() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), ForeignKey("user.id"), nullable=False, index=True)
+
+
+def _ts(*, nullable: bool = False) -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=None if nullable else _now)
+
+
+class UserRow(Base):
+    __tablename__ = "user"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    created_at: Mapped[datetime] = _ts()
+
+
+class CVRow(Base):
+    __tablename__ = "cv"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = _user_fk()
+    filename: Mapped[str] = mapped_column(String(255))
+    blob_key: Mapped[str] = mapped_column(Text)
+    text: Mapped[str | None] = mapped_column(Text)
+    profile: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts()
+
+
+class SessionRow(Base):
+    __tablename__ = "session"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = _user_fk()
+    cv_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cv.id", ondelete="SET NULL"))
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    end_reason: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = _ts()
+    started_at: Mapped[datetime | None] = _ts(nullable=True)
+    ended_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
+class TurnRow(Base):
+    __tablename__ = "turn"
+    __table_args__ = (UniqueConstraint("session_id", "seq"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("session.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = _user_fk()
+    seq: Mapped[int] = mapped_column(Integer)
+    role: Mapped[str] = mapped_column(String(8))
+    text: Mapped[str] = mapped_column(Text)
+    language: Mapped[str | None] = mapped_column(String(35))
+    words: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    audio_key: Mapped[str | None] = mapped_column(Text)
+    started_ms: Mapped[int | None] = mapped_column(Integer)
+    ended_ms: Mapped[int | None] = mapped_column(Integer)
+    interrupted: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = _ts()
+
+
+class ReportRow(Base):
+    __tablename__ = "report"
+    __table_args__ = (UniqueConstraint("session_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("session.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = _user_fk()
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    partial: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=_now, onupdate=_now
+    )
+
+
+class ReportVersionRow(Base):
+    __tablename__ = "report_version"
+    __table_args__ = (UniqueConstraint("report_id", "version"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    report_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("report.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = _user_fk()
+    version: Mapped[int] = mapped_column(Integer)
+    prompt_version: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(128))
+    body: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts()
+
+
+class LevelHistoryRow(Base):
+    __tablename__ = "level_history"
+    __table_args__ = (
+        Index("ix_level_history_user_id_kind_recorded_at", "user_id", "kind", "recorded_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user.id"), nullable=False)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("session.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(128))
+    value: Mapped[str] = mapped_column(String(64))
+    score: Mapped[float | None] = mapped_column(Float)
+    recorded_at: Mapped[datetime] = _ts()
+
+
+class PracticeAttemptRow(Base):
+    """Laid down now, used from E2."""
+
+    __tablename__ = "practice_attempt"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = _user_fk()
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("session.id", ondelete="SET NULL")
+    )
+    prompt: Mapped[str] = mapped_column(Text)
+    audio_key: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts()

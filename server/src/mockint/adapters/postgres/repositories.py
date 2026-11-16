@@ -1,0 +1,319 @@
+"""Postgres implementations of the repository ports. One short transaction per call.
+
+Every query filters by ``user_id`` (plan D6): isolation is enforced here until RLS (E5).
+"""
+
+import uuid
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from mockint.adapters.postgres import tables as t
+from mockint.domain.common import utc_now
+from mockint.domain.records import (
+    CVRecord,
+    LevelHistoryRecord,
+    ReportRecord,
+    ReportStatus,
+    ReportVersionRecord,
+    SessionRecord,
+    SessionStatus,
+    TurnRecord,
+    UserRecord,
+)
+from mockint.domain.session import SessionConfigSnapshot
+from mockint.domain.transcript import Word
+
+type Factory = async_sessionmaker[AsyncSession]
+
+
+class PostgresUserRepository:
+    def __init__(self, factory: Factory) -> None:
+        self._factory = factory
+
+    async def ensure(self, user_id: UUID) -> UserRecord:
+        async with self._factory.begin() as db:
+            await db.execute(insert(t.UserRow).values(id=user_id).on_conflict_do_nothing())
+            row = await db.get_one(t.UserRow, user_id)
+            return UserRecord(id=row.id, created_at=row.created_at)
+
+
+class PostgresCVRepository:
+    def __init__(self, factory: Factory) -> None:
+        self._factory = factory
+
+    async def add(self, cv: CVRecord) -> None:
+        async with self._factory.begin() as db:
+            db.add(t.CVRow(**cv.model_dump()))
+
+    async def get(self, user_id: UUID, cv_id: UUID) -> CVRecord | None:
+        async with self._factory() as db:
+            row = await _owned(db, t.CVRow, user_id, cv_id)
+            return _cv(row) if row else None
+
+    async def update_parsed(
+        self, user_id: UUID, cv_id: UUID, *, text: str | None, profile: dict[str, Any] | None
+    ) -> CVRecord | None:
+        async with self._factory.begin() as db:
+            row = await _owned(db, t.CVRow, user_id, cv_id)
+            if row is None:
+                return None
+            row.text, row.profile = text, profile
+            return _cv(row)
+
+
+class PostgresSessionRepository:
+    def __init__(self, factory: Factory) -> None:
+        self._factory = factory
+
+    async def create(
+        self, user_id: UUID, config: SessionConfigSnapshot, cv_id: UUID | None = None
+    ) -> SessionRecord:
+        async with self._factory.begin() as db:
+            row = t.SessionRow(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                cv_id=cv_id,
+                config=config.model_dump(mode="json"),
+                status=SessionStatus.CREATED,
+                created_at=utc_now(),
+            )
+            db.add(row)
+            await db.flush()
+            return _session(row)
+
+    async def get(self, user_id: UUID, session_id: UUID) -> SessionRecord | None:
+        async with self._factory() as db:
+            row = await _owned(db, t.SessionRow, user_id, session_id)
+            return _session(row) if row else None
+
+    async def list_recent(
+        self, user_id: UUID, *, limit: int = 50, offset: int = 0
+    ) -> list[SessionRecord]:
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(t.SessionRow)
+                .where(t.SessionRow.user_id == user_id)
+                .order_by(t.SessionRow.created_at.desc(), t.SessionRow.id)
+                .limit(limit)
+                .offset(offset)
+            )
+            return [_session(r) for r in rows]
+
+    async def set_status(
+        self,
+        user_id: UUID,
+        session_id: UUID,
+        status: SessionStatus,
+        *,
+        end_reason: str | None = None,
+    ) -> SessionRecord | None:
+        async with self._factory.begin() as db:
+            row = await _owned(db, t.SessionRow, user_id, session_id, for_update=True)
+            if row is None:
+                return None
+            now = utc_now()
+            row.status = status
+            if status is SessionStatus.ACTIVE and row.started_at is None:
+                row.started_at = now
+            if status in (SessionStatus.COMPLETED, SessionStatus.INTERRUPTED):
+                row.ended_at = now
+                row.end_reason = end_reason
+            return _session(row)
+
+
+class PostgresTurnRepository:
+    def __init__(self, factory: Factory) -> None:
+        self._factory = factory
+
+    async def add(self, turn: TurnRecord) -> None:
+        data = turn.model_dump(mode="json", exclude={"created_at"})
+        data["id"], data["session_id"], data["user_id"] = turn.id, turn.session_id, turn.user_id
+        try:
+            async with self._factory.begin() as db:
+                db.add(t.TurnRow(**data, created_at=turn.created_at))
+        except IntegrityError as exc:
+            if "uq_turn_session_id" in str(exc.orig):
+                raise ValueError(
+                    f"turn seq {turn.seq} already exists in {turn.session_id}"
+                ) from exc
+            raise
+
+    async def list_for_session(self, user_id: UUID, session_id: UUID) -> list[TurnRecord]:
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(t.TurnRow)
+                .where(t.TurnRow.user_id == user_id, t.TurnRow.session_id == session_id)
+                .order_by(t.TurnRow.seq)
+            )
+            return [_turn(r) for r in rows]
+
+
+class PostgresReportRepository:
+    def __init__(self, factory: Factory) -> None:
+        self._factory = factory
+
+    async def get_or_create(self, user_id: UUID, session_id: UUID) -> ReportRecord:
+        async with self._factory.begin() as db:
+            await db.execute(
+                insert(t.ReportRow)
+                .values(
+                    id=uuid.uuid4(),
+                    user_id=user_id,
+                    session_id=session_id,
+                    status=ReportStatus.PENDING,
+                    partial=False,
+                )
+                .on_conflict_do_nothing(index_elements=["session_id"])
+            )
+            row = await _report_row(db, user_id, session_id)
+            assert row is not None
+            return _report(row)
+
+    async def get(self, user_id: UUID, session_id: UUID) -> ReportRecord | None:
+        async with self._factory() as db:
+            row = await _report_row(db, user_id, session_id)
+            return _report(row) if row else None
+
+    async def list_recent(
+        self, user_id: UUID, *, limit: int = 50, offset: int = 0
+    ) -> list[ReportRecord]:
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(t.ReportRow)
+                .where(t.ReportRow.user_id == user_id)
+                .order_by(t.ReportRow.created_at.desc(), t.ReportRow.id)
+                .limit(limit)
+                .offset(offset)
+            )
+            return [_report(r) for r in rows]
+
+    async def set_status(
+        self, user_id: UUID, session_id: UUID, status: ReportStatus, *, partial: bool | None = None
+    ) -> ReportRecord | None:
+        async with self._factory.begin() as db:
+            row = await _report_row(db, user_id, session_id, for_update=True)
+            if row is None:
+                return None
+            row.status = status
+            if partial is not None:
+                row.partial = partial
+            await db.flush()
+            await db.refresh(row)
+            return _report(row)
+
+    async def add_version(
+        self,
+        user_id: UUID,
+        session_id: UUID,
+        *,
+        prompt_version: str,
+        model: str,
+        body: dict[str, Any],
+    ) -> ReportVersionRecord:
+        async with self._factory.begin() as db:
+            report = await _report_row(db, user_id, session_id, for_update=True)
+            if report is None:
+                raise KeyError(session_id)
+            last = await db.scalar(
+                select(func.max(t.ReportVersionRow.version)).where(
+                    t.ReportVersionRow.report_id == report.id
+                )
+            )
+            row = t.ReportVersionRow(
+                id=uuid.uuid4(),
+                report_id=report.id,
+                user_id=user_id,
+                version=(last or 0) + 1,
+                prompt_version=prompt_version,
+                model=model,
+                body=body,
+                created_at=utc_now(),
+            )
+            db.add(row)
+            await db.flush()
+            return _report_version(row)
+
+    async def versions(self, user_id: UUID, session_id: UUID) -> list[ReportVersionRecord]:
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(t.ReportVersionRow)
+                .join(t.ReportRow, t.ReportRow.id == t.ReportVersionRow.report_id)
+                .where(t.ReportRow.user_id == user_id, t.ReportRow.session_id == session_id)
+                .order_by(t.ReportVersionRow.version)
+            )
+            return [_report_version(r) for r in rows]
+
+
+class PostgresLevelHistoryRepository:
+    def __init__(self, factory: Factory) -> None:
+        self._factory = factory
+
+    async def add_many(self, entries: Sequence[LevelHistoryRecord]) -> None:
+        async with self._factory.begin() as db:
+            db.add_all(t.LevelHistoryRow(**e.model_dump()) for e in entries)
+
+    async def list_for_user(
+        self, user_id: UUID, *, kind: str | None = None, since: datetime | None = None
+    ) -> list[LevelHistoryRecord]:
+        stmt = select(t.LevelHistoryRow).where(t.LevelHistoryRow.user_id == user_id)
+        if kind is not None:
+            stmt = stmt.where(t.LevelHistoryRow.kind == kind)
+        if since is not None:
+            stmt = stmt.where(t.LevelHistoryRow.recorded_at >= since)
+        async with self._factory() as db:
+            rows = await db.scalars(
+                stmt.order_by(t.LevelHistoryRow.recorded_at, t.LevelHistoryRow.id)
+            )
+            return [LevelHistoryRecord.model_validate(r, from_attributes=True) for r in rows]
+
+
+# --- helpers ----------------------------------------------------------------
+
+
+async def _owned[R: t.Base](
+    db: AsyncSession, model: type[R], user_id: UUID, row_id: UUID, *, for_update: bool = False
+) -> R | None:
+    stmt = select(model).where(model.id == row_id, model.user_id == user_id)  # type: ignore[attr-defined]
+    if for_update:
+        stmt = stmt.with_for_update()
+    return await db.scalar(stmt)
+
+
+async def _report_row(
+    db: AsyncSession, user_id: UUID, session_id: UUID, *, for_update: bool = False
+) -> t.ReportRow | None:
+    stmt = select(t.ReportRow).where(
+        t.ReportRow.session_id == session_id, t.ReportRow.user_id == user_id
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return await db.scalar(stmt)
+
+
+def _cv(r: t.CVRow) -> CVRecord:
+    return CVRecord.model_validate(r, from_attributes=True)
+
+
+def _session(r: t.SessionRow) -> SessionRecord:
+    return SessionRecord.model_validate(r, from_attributes=True)
+
+
+def _turn(r: t.TurnRow) -> TurnRecord:
+    return TurnRecord.model_validate(r, from_attributes=True).model_copy(
+        update={"words": [Word.model_validate(w) for w in r.words]}
+    )
+
+
+def _report(r: t.ReportRow) -> ReportRecord:
+    return ReportRecord.model_validate(r, from_attributes=True)
+
+
+def _report_version(r: t.ReportVersionRow) -> ReportVersionRecord:
+    return ReportVersionRecord.model_validate(r, from_attributes=True)
