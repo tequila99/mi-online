@@ -100,6 +100,10 @@ class ReportRepository(Protocol):
         """Append the next version; earlier ones stay for comparison and re-runs."""
         ...
 
+    async def latest_version(
+        self, user_id: UUID, session_id: UUID
+    ) -> ReportVersionRecord | None: ...
+
     async def versions(self, user_id: UUID, session_id: UUID) -> list[ReportVersionRecord]:
         """Oldest first."""
         ...

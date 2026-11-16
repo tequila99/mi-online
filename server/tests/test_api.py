@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from mockint import __version__
 from mockint.bootstrap.api_app import create_app
@@ -20,15 +21,18 @@ def test_health(client: TestClient) -> None:
     assert resp.json() == {"status": "ok", "version": __version__}
 
 
-def test_stub_returns_501(client: TestClient) -> None:
-    resp = client.get("/api/reports")
-    assert resp.status_code == 501
-    assert "detail" in resp.json()
-
-
-def test_stub_validates_input_before_501(client: TestClient) -> None:
+def test_requests_are_validated(client: TestClient) -> None:
     resp = client.post("/api/sessions", json={"config": {"scope": []}})
     assert resp.status_code == 422
+
+
+def test_api_key_protects_everything_but_health(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, blob_root=tmp_path, api_key=SecretStr("owner-key"))
+    client = TestClient(create_app(settings))
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/reports").status_code == 401
+    assert client.get("/api/reports", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert client.post("/api/sessions", json={}).status_code == 401  # auth runs before validation
 
 
 def _openapi(client: TestClient) -> dict[str, Any]:

@@ -17,6 +17,13 @@ class Settings(BaseSettings):
 
     openrouter_api_key: SecretStr = SecretStr("")
 
+    # Owner key for the API (plan S3). Empty disables the check: local development only.
+    api_key: SecretStr = SecretStr("")
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    cv_parser_model: str = "google/gemini-2.5-flash-lite"
+    cv_max_bytes: int = 5 * 1024 * 1024
+    livekit_token_ttl_s: int = 3600
+
     blob_root: Path = Path("./data/blobs")
     default_user_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
 

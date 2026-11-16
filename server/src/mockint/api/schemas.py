@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import AwareDatetime
 
 from mockint.domain.common import CEFRLevel, StrictModel
+from mockint.domain.cv import CVProfile
 from mockint.domain.session import SessionConfig
 
 
@@ -30,6 +31,17 @@ class SessionCreated(StrictModel):
     config: SessionConfig
 
 
+class SessionSummary(StrictModel):
+    session_id: UUID
+    user_id: UUID
+    cv_id: UUID | None
+    status: Literal["created", "active", "completed", "interrupted"]
+    config: SessionConfig
+    created_at: AwareDatetime
+    started_at: AwareDatetime | None
+    ended_at: AwareDatetime | None
+
+
 class LiveKitToken(StrictModel):
     url: str
     room: str
@@ -41,6 +53,7 @@ class CVUploaded(StrictModel):
     user_id: UUID
     filename: str
     created_at: AwareDatetime
+    profile: CVProfile | None = None  # null: not parsed (LLM failed); retry via /cv/{id}/parse
 
 
 class ReportStatus(StrictModel):

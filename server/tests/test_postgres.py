@@ -4,21 +4,15 @@ Skipped when Postgres is unreachable, so ``pytest`` still works without docker c
 """
 
 import uuid
-from collections.abc import AsyncIterator
-from pathlib import Path
 
-import psycopg
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
-from alembic.config import Config
 from alembic.migration import MigrationContext
-from psycopg import sql
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from tests.conftest import alembic_config
 
-from mockint.adapters.postgres.db import create_engine as create_async
 from mockint.adapters.postgres.db import create_session_factory
 from mockint.adapters.postgres.repositories import (
     PostgresCVRepository,
@@ -29,7 +23,6 @@ from mockint.adapters.postgres.repositories import (
     PostgresUserRepository,
 )
 from mockint.adapters.postgres.tables import Base
-from mockint.config import Settings
 from mockint.domain.common import utc_now
 from mockint.domain.records import (
     CVRecord,
@@ -56,51 +49,11 @@ _turns: type[TurnRepository] = PostgresTurnRepository
 _reports: type[ReportRepository] = PostgresReportRepository
 _levels: type[LevelHistoryRepository] = PostgresLevelHistoryRepository
 
-SERVER_DIR = Path(__file__).resolve().parents[1]
-TEST_DB = "mockint_test"
 USER = uuid.UUID("00000000-0000-4000-8000-0000000000aa")
 OTHER = uuid.UUID("00000000-0000-4000-8000-0000000000bb")
 CONFIG = SessionConfig(
     scope=["postgres"], tech_level="senior", language_level="B2", duration_min=15
 ).snapshot()
-
-
-def _alembic(url: str) -> Config:
-    cfg = Config(str(SERVER_DIR / "alembic.ini"))
-    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
-    return cfg
-
-
-@pytest.fixture(scope="session")
-def test_url() -> str:
-    base = make_url(Settings().database_url)
-    admin = base.set(drivername="postgresql").set(database="postgres")
-    try:
-        with psycopg.connect(admin.render_as_string(hide_password=False), autocommit=True) as conn:
-            exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (TEST_DB,))
-            if exists.fetchone() is None:
-                conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEST_DB)))
-    except psycopg.OperationalError as exc:
-        pytest.skip(f"Postgres is unreachable: {exc}")
-    return base.set(database=TEST_DB).render_as_string(hide_password=False)
-
-
-@pytest.fixture(scope="session")
-def migrated_url(test_url: str) -> str:
-    cfg = _alembic(test_url)
-    command.downgrade(cfg, "base")
-    command.upgrade(cfg, "head")
-    return test_url
-
-
-@pytest.fixture
-async def engine(migrated_url: str) -> AsyncIterator[AsyncEngine]:
-    engine = create_async(migrated_url)
-    async with engine.begin() as conn:
-        tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
-        await conn.execute(text(f"TRUNCATE {tables} CASCADE"))
-    yield engine
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -120,7 +73,7 @@ def test_migrations_match_models(migrated_url: str) -> None:
 
 
 def test_downgrade_and_upgrade_roundtrip(migrated_url: str) -> None:
-    cfg = _alembic(migrated_url)
+    cfg = alembic_config(migrated_url)
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
 

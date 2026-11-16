@@ -1,9 +1,12 @@
+import httpx2
 import uvicorn
 from fastapi import FastAPI
 
 from mockint import __version__
+from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
 from mockint.adapters.null_pronunciation import NullPronunciationScorer
+from mockint.adapters.openrouter_llm import OpenRouterChatLLM
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.repositories import (
     PostgresCVRepository,
@@ -13,29 +16,65 @@ from mockint.adapters.postgres.repositories import (
     PostgresTurnRepository,
     PostgresUserRepository,
 )
+from mockint.adapters.pypdf_text import PypdfTextExtractor
 from mockint.api.app import build_app
 from mockint.api.deps import Services
+from mockint.application.cv import CVService
+from mockint.application.sessions import SessionService
+from mockint.bootstrap.livekit_tokens import LiveKitTokenIssuer
 from mockint.config import Settings
 
 
 def build_services(settings: Settings) -> Services:
-    # The engine connects lazily, so building services does not need a running Postgres.
+    # The engine and the HTTP client connect lazily: no running Postgres or network needed here.
     db = create_session_factory(create_engine(settings.database_url))
+    blobs = LocalBlobStore(settings.blob_root)
+    cvs = PostgresCVRepository(db)
+    sessions = PostgresSessionRepository(db)
+    # The agent records events under <blob_root>/sessions/<session_id>/events.jsonl.
+    events = JsonlSessionEventLog(settings.blob_root / "sessions")
+    llm = OpenRouterChatLLM(
+        httpx2.AsyncClient(
+            base_url=settings.openrouter_base_url,
+            headers={"Authorization": f"Bearer {settings.openrouter_api_key.get_secret_value()}"},
+            timeout=60.0,
+        ),
+        fallback_models=settings.interviewer_fallback_models,
+    )
+    tokens = LiveKitTokenIssuer(
+        api_key=settings.livekit_api_key,
+        api_secret=settings.livekit_api_secret.get_secret_value(),
+        public_url=settings.livekit_public_url,
+        ttl_s=settings.livekit_token_ttl_s,
+    )
     return Services(
-        blob_store=LocalBlobStore(settings.blob_root),
+        blob_store=blobs,
         pronunciation=NullPronunciationScorer(),
         users=PostgresUserRepository(db),
-        cvs=PostgresCVRepository(db),
-        sessions=PostgresSessionRepository(db),
+        cvs=cvs,
+        sessions=sessions,
         turns=PostgresTurnRepository(db),
         reports=PostgresReportRepository(db),
         levels=PostgresLevelHistoryRepository(db),
+        events=events,
+        cv_service=CVService(
+            blobs=blobs,
+            cvs=cvs,
+            extractor=PypdfTextExtractor(),
+            llm=llm,
+            model=settings.cv_parser_model,
+            max_bytes=settings.cv_max_bytes,
+        ),
+        session_service=SessionService(sessions=sessions, cvs=cvs, events=events, tokens=tokens),
+        user_id=settings.default_user_id,
+        api_key=settings.api_key.get_secret_value(),
     )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
-    return build_app(build_services(settings), version=__version__)
+    services = build_services(settings)
+    return build_app(services, version=__version__)
 
 
 def main() -> None:

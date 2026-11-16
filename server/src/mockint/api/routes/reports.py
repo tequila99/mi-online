@@ -1,0 +1,99 @@
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import StreamingResponse
+
+from mockint.api.deps import ServicesDep, UserDep
+from mockint.api.schemas import ApiError, ReportStatus, ReportSummary
+from mockint.domain.records import ReportRecord
+from mockint.domain.records import ReportStatus as ReportState
+from mockint.domain.report import Report
+
+router = APIRouter(prefix="/reports", tags=["reports"])
+
+_NOT_FOUND: dict[int | str, dict[str, Any]] = {404: {"model": ApiError}}
+_TERMINAL = (ReportState.READY, ReportState.FAILED)
+POLL_INTERVAL_S = 1.0
+
+
+def _status(rec: ReportRecord) -> ReportStatus:
+    return ReportStatus(session_id=rec.session_id, status=rec.status.value)
+
+
+@router.get("", operation_id="listReports")
+async def list_reports(services: ServicesDep, user_id: UserDep) -> list[ReportSummary]:
+    summaries: list[ReportSummary] = []
+    for rec in await services.reports.list_recent(user_id):
+        version = await services.reports.latest_version(user_id, rec.session_id)
+        cefr = version.body.get("language", {}).get("cefr") if version else None
+        summaries.append(
+            ReportSummary(
+                session_id=rec.session_id,
+                user_id=rec.user_id,
+                created_at=rec.created_at,
+                cefr=cefr,
+                partial=rec.partial,
+                status=rec.status.value,
+            )
+        )
+    return summaries
+
+
+@router.get(
+    "/{session_id}",
+    operation_id="getReport",
+    responses={**_NOT_FOUND, 409: {"model": ApiError, "description": "Report is not ready"}},
+)
+async def get_report(session_id: UUID, services: ServicesDep, user_id: UserDep) -> Report:
+    rec = await services.reports.get(user_id, session_id)
+    if rec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Report not found")
+    version = await services.reports.latest_version(user_id, session_id)
+    if rec.status is not ReportState.READY or version is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=f"Report is {rec.status.value}")
+    return Report.model_validate(version.body)
+
+
+@router.get("/{session_id}/status", operation_id="getReportStatus", responses=_NOT_FOUND)
+async def get_report_status(
+    session_id: UUID, services: ServicesDep, user_id: UserDep
+) -> ReportStatus:
+    rec = await services.reports.get(user_id, session_id)
+    if rec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Report not found")
+    return _status(rec)
+
+
+@router.get(
+    "/{session_id}/stream",
+    operation_id="streamReportStatus",
+    responses={**_NOT_FOUND, 200: {"content": {"text/event-stream": {}}}},
+    response_class=StreamingResponse,
+)
+async def stream_report_status(
+    session_id: UUID, services: ServicesDep, user_id: UserDep
+) -> StreamingResponse:
+    """SSE: one ``status`` event per change, closed once the report is ready or failed."""
+    if await services.reports.get(user_id, session_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Report not found")
+
+    async def events() -> AsyncIterator[str]:
+        last: ReportState | None = None
+        while True:
+            rec = await services.reports.get(user_id, session_id)
+            if rec is None:
+                return
+            if rec.status is not last:
+                last = rec.status
+                yield f"event: status\ndata: {json.dumps(_status(rec).model_dump(mode='json'))}\n\n"
+            if rec.status in _TERMINAL:
+                return
+            await asyncio.sleep(POLL_INTERVAL_S)
+
+    return StreamingResponse(
+        events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
+    )

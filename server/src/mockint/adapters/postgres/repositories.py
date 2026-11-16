@@ -240,6 +240,17 @@ class PostgresReportRepository:
             await db.flush()
             return _report_version(row)
 
+    async def latest_version(self, user_id: UUID, session_id: UUID) -> ReportVersionRecord | None:
+        async with self._factory() as db:
+            row = await db.scalar(
+                select(t.ReportVersionRow)
+                .join(t.ReportRow, t.ReportRow.id == t.ReportVersionRow.report_id)
+                .where(t.ReportRow.user_id == user_id, t.ReportRow.session_id == session_id)
+                .order_by(t.ReportVersionRow.version.desc())
+                .limit(1)
+            )
+            return _report_version(row) if row else None
+
     async def versions(self, user_id: UUID, session_id: UUID) -> list[ReportVersionRecord]:
         async with self._factory() as db:
             rows = await db.scalars(

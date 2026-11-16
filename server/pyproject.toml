@@ -13,6 +13,8 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0",
     "alembic>=1.14",
     "psycopg[binary]>=3.2",
+    "pypdf>=5",
+    "livekit-api>=1.2",
 ]
 
 [project.scripts]
