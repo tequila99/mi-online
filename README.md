@@ -1,0 +1,48 @@
+# Mock Interviews
+
+Сервис mock-интервью на иностранных языках с AI-интервьюером: живое голосовое интервью и отчёт по двум осям (язык и техника).
+
+Архитектурные решения и планы хранятся в GitHuman, индекс — в [docs/adr/README.md](docs/adr/README.md).
+
+## Структура
+
+```
+server/      Python-пакет mockint: API, позже голосовой агент и оценщик
+web/         Vue 3 + TS SPA (браузер и Telegram Mini App)
+contracts/   openapi.json — сгенерированный контракт API
+infra/       конфиги для docker-compose
+```
+
+## Требования
+
+- Linux с Docker Engine. LiveKit запускается с `network_mode: host`, а в Docker Desktop это работает иначе.
+- `uv` ≥ 0.13, Python 3.12, Node ≥ 22, `pnpm` 10.
+
+## Первый запуск
+
+```bash
+cp .env.example .env              # задать LIVEKIT_API_SECRET (≥ 32 символов)
+(cd server && uv sync)
+(cd web && pnpm install)
+make up                           # Postgres :5433, LiveKit :7880, API :8000
+(cd web && pnpm dev)              # http://localhost:5173, /api проксируется на :8000
+```
+
+## Команды
+
+| Команда | Что делает |
+|---|---|
+| `make up` / `make down` | Поднять или остановить Postgres, LiveKit и API |
+| `make contracts` | Выгрузить `contracts/openapi.json` и сгенерировать `web/src/api/schema.d.ts` |
+| `make contracts-check` | Проверить, что контракты соответствуют моделям сервера |
+| `make check` | ruff, mypy, import-linter, pytest, contracts-check, eslint, vue-tsc, vitest |
+
+После изменения Pydantic-моделей API нужно выполнить `make contracts`, иначе `make check` упадёт.
+
+## Адреса
+
+`livekit` и `api` работают в host-сети, Postgres публикуется на `127.0.0.1:5433`. Поэтому у процессов на хосте (агент, миграции, тесты) и у контейнеров одни и те же адреса из `.env`: `localhost:5433` и `http://localhost:7880`. Браузер подключается к LiveKit по `LIVEKIT_PUBLIC_URL`.
+
+Сигнальный порт LiveKit (7880), API (8000) и Postgres (5433) слушают только `127.0.0.1`. Медиапорты LiveKit (7881/tcp, 7882/udp) открыты на всех интерфейсах.
+
+Host-сеть выбрана ещё и потому, что ufw на хосте блокирует трафик из Docker-моста к хосту (`host.docker.internal`).

@@ -1,0 +1,14 @@
+# LiveKit server for local development (ADR-001 R9).
+# Runs with host networking: ICE candidates carry real host IPs, not the Docker bridge.
+# API keys come from the LIVEKIT_KEYS env var ("key: secret"), not from this file.
+port: 7880
+# Signalling/API on loopback only. Media ports below stay on all interfaces;
+# they only carry DTLS-SRTP for rooms joined with a valid token.
+bind_addresses:
+  - 127.0.0.1
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+logging:
+  level: info

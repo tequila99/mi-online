@@ -1,0 +1,84 @@
+[project]
+name = "mockint"
+version = "0.1.0"
+description = "Mock interviews in foreign languages with an AI interviewer"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.163",
+    "uvicorn[standard]>=0.54",
+    "pydantic>=2.14",
+    "pydantic-settings>=2.16",
+    "python-multipart>=0.0.20",
+]
+
+[project.scripts]
+mockint-api = "mockint.bootstrap.api_app:main"
+
+[project.optional-dependencies]
+# Live voice agent: livekit-agents, faster-whisper, CUDA libs. Filled in by S1.
+agent = []
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17",
+    "mypy>=2.4",
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "httpx2>=2.16",
+    "import-linter>=2.16",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mockint"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "PT", "DTZ"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.importlinter]
+root_package = "mockint"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture (ADR-001 R3)"
+type = "layers"
+layers = [
+    "mockint.bootstrap",
+    "mockint.api | mockint.agent",
+    "mockint.application",
+    "mockint.adapters",
+    "mockint.ports",
+    "mockint.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "API and application reach adapters only via bootstrap"
+type = "forbidden"
+source_modules = ["mockint.api", "mockint.application"]
+forbidden_modules = ["mockint.adapters"]
+
+[[tool.importlinter.contracts]]
+name = "Core is free of LiveKit and config"
+type = "forbidden"
+source_modules = ["mockint.domain", "mockint.ports", "mockint.application"]
+forbidden_modules = ["livekit", "mockint.config"]
+allow_indirect_imports = true

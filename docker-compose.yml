@@ -1,0 +1,54 @@
+name: mockint
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mockint}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mockint}
+      POSTGRES_DB: ${POSTGRES_DB:-mockint}
+    ports:
+      - "127.0.0.1:5433:5432"  # host 5432 is taken by a local Postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    command: ["--config", "/etc/livekit.yaml"]
+    network_mode: host  # Linux Docker Engine only; see README
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in .env}"
+    volumes:
+      - ./infra/livekit.yaml:/etc/livekit.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./server
+    # Run as the host user so bind-mounted ./data/blobs stays writable (make up exports these).
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    # Host networking like LiveKit: the same localhost addresses as host processes
+    # (Postgres :5433, LiveKit :7880) and no bridge->host traffic, which ufw drops.
+    network_mode: host
+    command: ["uvicorn", "--factory", "mockint.bootstrap.api_app:create_app", "--host", "127.0.0.1", "--port", "8000"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      BLOB_ROOT: /data/blobs
+    volumes:
+      - ./data/blobs:/data/blobs
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:

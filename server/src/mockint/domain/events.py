@@ -1,0 +1,187 @@
+"""Append-only session event log (ADR-001 R6).
+
+Every event is a subclass of the envelope with a literal ``type`` and a typed
+``payload``. Readers must survive events written by newer code, so:
+
+* models ignore unknown fields, nested ones included (no StrictModel inside events);
+* an unknown ``type`` is parsed into :class:`UnknownEvent` instead of failing.
+
+Literal/enum fields in payloads (stage, reasons, request kinds) keep the TS contract
+narrow, so adding a value to them breaks older readers: bump ``schema_version`` then.
+
+``SessionEvent`` (known types, field discriminator) is the published contract;
+``parse_event`` returns ``StoredEvent`` which may also be ``UnknownEvent``.
+"""
+
+import json
+from typing import Annotated, Any, Literal, Self
+from uuid import UUID
+
+from pydantic import AwareDatetime, Field, TypeAdapter, ValidationError, model_validator
+
+from mockint.domain.common import LanguageTag, TolerantModel
+from mockint.domain.session import InterviewStage, SessionConfigSnapshot
+from mockint.domain.transcript import Word
+
+EVENT_SCHEMA_VERSION = 1
+
+
+class _EventEnvelope(TolerantModel):
+    id: UUID
+    session_id: UUID
+    seq: int = Field(ge=0, description="Monotonic within a session; the agent is the only writer")
+    ts: AwareDatetime
+    offset_ms: int = Field(ge=0, description="Milliseconds since the session start")
+    schema_version: int = EVENT_SCHEMA_VERSION
+
+
+# --- payloads ---------------------------------------------------------------
+
+
+class SessionStartedPayload(TolerantModel):
+    user_id: UUID
+    config: SessionConfigSnapshot
+
+
+class StageChangedPayload(TolerantModel):
+    from_stage: InterviewStage | None
+    to_stage: InterviewStage
+    reason: Literal["timer", "agent", "user"]
+
+
+class UserTurnPayload(TolerantModel):
+    text: str = Field(description="Verbatim text, fillers and errors kept")
+    language: LanguageTag
+    words: list[Word] = Field(default_factory=list)
+    audio_key: str | None = None
+    started_ms: int = Field(ge=0, description="Offset from the session start")
+    ended_ms: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _check_timing(self) -> Self:
+        if self.ended_ms < self.started_ms:
+            raise ValueError("ended_ms must not precede started_ms")
+        for word in self.words:
+            if word.start_ms < self.started_ms or word.end_ms > self.ended_ms:
+                raise ValueError(f"word {word.text!r} lies outside the turn time range")
+        return self
+
+
+class AgentTurnPayload(TolerantModel):
+    text: str
+    audio_key: str | None = None
+    interrupted: bool = False
+    interrupted_at_char: int | None = Field(
+        default=None, ge=0, description="Unicode code point offset in text"
+    )
+
+
+class UserRequestPayload(TolerantModel):
+    kind: Literal["repeat", "simplify", "subtitles_on", "subtitles_off"]
+
+
+class MetricsPayload(TolerantModel):
+    """Per-turn latency breakdown, all in milliseconds."""
+
+    turn_seq: int | None = None
+    end_of_turn_ms: float | None = None
+    stt_ms: float | None = None
+    llm_ttft_ms: float | None = None
+    tts_ttfb_ms: float | None = None
+    total_ms: float | None = None
+
+
+class ErrorPayload(TolerantModel):
+    component: str
+    code: str
+    message: str
+
+
+class SessionEndedPayload(TolerantModel):
+    reason: Literal["timer", "user", "disconnect", "error"]
+
+
+# --- events -----------------------------------------------------------------
+
+
+class SessionStartedEvent(_EventEnvelope):
+    type: Literal["session_started"] = "session_started"
+    payload: SessionStartedPayload
+
+
+class StageChangedEvent(_EventEnvelope):
+    type: Literal["stage_changed"] = "stage_changed"
+    payload: StageChangedPayload
+
+
+class UserTurnEvent(_EventEnvelope):
+    type: Literal["user_turn"] = "user_turn"
+    payload: UserTurnPayload
+
+
+class AgentTurnEvent(_EventEnvelope):
+    type: Literal["agent_turn"] = "agent_turn"
+    payload: AgentTurnPayload
+
+
+class UserRequestEvent(_EventEnvelope):
+    type: Literal["user_request"] = "user_request"
+    payload: UserRequestPayload
+
+
+class MetricsEvent(_EventEnvelope):
+    type: Literal["metrics"] = "metrics"
+    payload: MetricsPayload
+
+
+class ErrorEvent(_EventEnvelope):
+    type: Literal["error"] = "error"
+    payload: ErrorPayload
+
+
+class SessionEndedEvent(_EventEnvelope):
+    type: Literal["session_ended"] = "session_ended"
+    payload: SessionEndedPayload
+
+
+class UnknownEvent(_EventEnvelope):
+    """Event of a type this code does not know; kept raw, never dropped silently."""
+
+    type: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+SessionEvent = Annotated[
+    SessionStartedEvent
+    | StageChangedEvent
+    | UserTurnEvent
+    | AgentTurnEvent
+    | UserRequestEvent
+    | MetricsEvent
+    | ErrorEvent
+    | SessionEndedEvent,
+    Field(discriminator="type"),
+]
+"""Public contract: known event types only, so OpenAPI gets a discriminator mapping
+and TypeScript can narrow on ``type``."""
+
+StoredEvent = SessionEvent | UnknownEvent
+"""What a storage reader may get back: a known event or a raw unknown one."""
+
+_session_event_adapter: TypeAdapter[SessionEvent] = TypeAdapter(SessionEvent)
+
+
+def parse_event(raw: str | bytes | dict[str, Any]) -> StoredEvent:
+    """Parse one stored event, tolerating unknown types and extra fields.
+
+    Only an unrecognised ``type`` falls back to :class:`UnknownEvent`. Corrupt records
+    (invalid JSON, missing ``type``, a known type with an invalid payload) raise
+    ``ValueError`` — ``json.JSONDecodeError`` and ``ValidationError`` are both subclasses.
+    """
+    data: Any = raw if isinstance(raw, dict) else json.loads(raw)
+    try:
+        return _session_event_adapter.validate_python(data)
+    except ValidationError as exc:
+        if any(err["type"] == "union_tag_invalid" for err in exc.errors()):
+            return UnknownEvent.model_validate(data)
+        raise
