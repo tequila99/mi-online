@@ -10,8 +10,10 @@ Run from the repository root so `.env` and `./data` are shared with docker compo
 import functools
 import logging
 import os
+import time
+from uuid import UUID
 
-from livekit.agents import Agent, AgentServer, JobContext, JobProcess, cli
+from livekit.agents import AgentServer, JobContext, JobProcess, cli
 from livekit.plugins import openai, silero
 
 # Imported at module level so `download-files` fetches the turn detector model.
@@ -19,9 +21,16 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
+from mockint.adapters.null_question_source import NullQuestionSource
+from mockint.adapters.postgres.db import create_engine, create_session_factory
+from mockint.adapters.postgres.repositories import (
+    PostgresCVRepository,
+    PostgresSessionRepository,
+)
+from mockint.agent.interviewer_agent import InterviewerAgent
 from mockint.agent.recorder import SessionRecorder
 from mockint.agent.session import RecorderBinding, TurnSettings, build_session, finish
-from mockint.application.interviewer import build_instructions
+from mockint.application.director import InterviewDirector
 from mockint.application.session_naming import config_from_metadata, session_id_from_room
 from mockint.bootstrap.voice import (
     build_stt,
@@ -31,6 +40,7 @@ from mockint.bootstrap.voice import (
     warm_up_speech,
 )
 from mockint.config import Settings
+from mockint.domain.cv import CVProfile
 
 logger = logging.getLogger("mockint.agent")
 
@@ -42,6 +52,24 @@ def prewarm(proc: JobProcess, *, settings: Settings) -> None:
     )
     # The first STT request after a speaches restart takes ~7 s; pay it before a user joins.
     warm_up_speech(profile_for("en", settings), settings)
+
+
+async def load_cv_profile(session_id: UUID, settings: Settings) -> CVProfile | None:
+    """The candidate's CV profile for this session, or ``None`` (ad-hoc dev room, no CV, no DB)."""
+    engine = create_engine(settings.database_url)
+    try:
+        db = create_session_factory(engine)
+        user_id = settings.default_user_id
+        record = await PostgresSessionRepository(db).get(user_id, session_id)
+        if record is None or record.cv_id is None:
+            return None
+        cv = await PostgresCVRepository(db).get(user_id, record.cv_id)
+        return CVProfile.model_validate(cv.profile) if cv and cv.profile else None
+    except Exception:
+        logger.warning("could not load the CV profile for %s", session_id, exc_info=True)
+        return None
+    finally:
+        await engine.dispose()
 
 
 async def interview(ctx: JobContext, *, settings: Settings) -> None:
@@ -99,11 +127,27 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
 
     ctx.add_shutdown_callback(on_shutdown)
     logger.info("session %s started (room %s)", session_id, ctx.room.name)
+    director = InterviewDirector(
+        config,
+        clock=time.monotonic,
+        profile=await load_cv_profile(session_id, settings),
+        questions=NullQuestionSource(),
+    )
+    recorder.on_stage_changed(director.start())
+    agent = InterviewerAgent(
+        director, recorder, instructions=await director.instructions(), drain=binding.drain
+    )
+
+    async def stop_timer() -> None:
+        agent.stop_timer()
+
+    ctx.add_shutdown_callback(stop_timer)
     await session.start(
-        Agent(instructions=build_instructions(config)),
+        agent,
         room=ctx.room,
         record={"audio": True, "traces": False, "logs": False, "transcript": False},
     )
+    agent.start_timer(session)
     session.generate_reply()
 
 

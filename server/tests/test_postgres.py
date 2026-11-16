@@ -11,7 +11,6 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from tests.conftest import alembic_config
 
 from mockint.adapters.postgres.db import create_session_factory
 from mockint.adapters.postgres.repositories import (
@@ -41,6 +40,7 @@ from mockint.ports import (
     TurnRepository,
     UserRepository,
 )
+from tests.conftest import alembic_config
 
 _user: type[UserRepository] = PostgresUserRepository
 _cv: type[CVRepository] = PostgresCVRepository

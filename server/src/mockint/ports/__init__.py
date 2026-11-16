@@ -8,6 +8,7 @@ from mockint.ports.blob_store import BlobStore
 from mockint.ports.chat_llm import ChatLLM
 from mockint.ports.cv_text import CVTextError, CVTextExtractor
 from mockint.ports.pronunciation import PronunciationScorer
+from mockint.ports.question_source import QuestionSource
 from mockint.ports.repositories import (
     CVRepository,
     LevelHistoryRepository,
@@ -28,6 +29,7 @@ __all__ = [
     "ChatLLM",
     "LevelHistoryRepository",
     "PronunciationScorer",
+    "QuestionSource",
     "ReportRepository",
     "SessionEventLog",
     "SessionRepository",

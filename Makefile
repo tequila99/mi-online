@@ -1,5 +1,5 @@
 .PHONY: up down logs migrate migration contracts contracts-check check check-server check-web \
-	agent-download agent-console agent-devices agent-dev dev-token latency
+	agent-download agent-console agent-devices agent-dev dev-token latency interview-text
 
 SERVER := cd server &&
 # Agent tooling runs from the repo root so .env and ./data are shared with docker compose.
@@ -80,6 +80,10 @@ dev-token:
 # Usage: make latency SESSIONS="data/blobs/sessions/*/events.jsonl"
 latency:
 	$(AGENT) server/scripts/latency_report.py $(SESSIONS)
+
+# Interviewer in the terminal, no voice: make interview-text ARGS="--minutes 15 --speed 30"
+interview-text:
+	$(AGENT) server/scripts/text_interview.py $(ARGS)
 
 check-web:
 	$(WEB) pnpm run lint

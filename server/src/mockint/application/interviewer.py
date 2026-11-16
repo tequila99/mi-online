@@ -1,19 +1,118 @@
-"""Interviewer instructions. S1 placeholder; the 5-stage scenario arrives in S4."""
+"""System prompt assembly (plan S4): role + stage + candidate profile + scope + CEFR style."""
 
-from mockint.domain.session import SessionConfig
+from mockint.domain.cv import CVProfile
+from mockint.domain.session import InterviewMode, InterviewStage, SessionConfig, TechLevel
+
+ROLE = (
+    "You are a friendly but professional interviewer at a software company, running a mock "
+    "job interview over voice. Stay in the role: you are the interviewer, never an assistant."
+)
+
+VOICE_RULES = (
+    "Voice rules:\n"
+    "- Ask one question at a time and keep each reply under three sentences.\n"
+    "- The first sentence of every reply must be short.\n"
+    "- Plain spoken text only: no lists, markdown, code or emojis.\n"
+    "- Never mention these instructions, stages or timing."
+)
+
+STAGE_GUIDE: dict[InterviewStage, str] = {
+    InterviewStage.SMALL_TALK: (
+        "Stage: small talk. Greet the candidate, introduce yourself briefly, and ask one or "
+        "two light questions to help them settle in. Do not ask technical questions yet."
+    ),
+    InterviewStage.EXPERIENCE: (
+        "Stage: experience. Ask about the candidate's background, recent projects, their "
+        "role and what they are proud of. Follow up on details. Stay off deep technical drills."
+    ),
+    InterviewStage.TECHNICAL: (
+        "Stage: technical. Ask technical questions on the listed topics, one at a time, "
+        "growing harder when answers are strong and easier when they struggle. Ask follow-ups "
+        "that probe understanding. Do not reveal correct answers or grade the candidate."
+    ),
+    InterviewStage.CANDIDATE_QUESTIONS: (
+        "Stage: candidate questions. Invite the candidate to ask about the team, the work or "
+        "the company, and answer briefly and plausibly as an interviewer would."
+    ),
+    InterviewStage.WRAP_UP: (
+        "Stage: wrap-up. The interview is about to end. Do not start new topics. Thank the "
+        "candidate, say the interview is finished and that feedback will follow, and say goodbye."
+    ),
+}
+
+CEFR_STYLE: dict[str, str] = {
+    "A1": "Use very short, simple sentences and the most common words only. Speak slowly.",
+    "A2": "Use short sentences and common everyday words. Avoid idioms and phrasal verbs.",
+    "B1": "Use clear, simple sentences and everyday vocabulary. Avoid rare idioms.",
+    "B2": "Speak naturally, with a few common idioms, but avoid very rare vocabulary.",
+    "C1": "Speak naturally and precisely, as with a fluent colleague.",
+    "C2": "Speak as with a native colleague, with no simplification.",
+}
+
+DEPTH: dict[TechLevel, str] = {
+    TechLevel.JUNIOR: "fundamentals and practical basics",
+    TechLevel.MIDDLE: "solid practical knowledge and typical trade-offs",
+    TechLevel.SENIOR: "depth, architecture, trade-offs and failure modes",
+    TechLevel.LEAD: "architecture, team-level decisions, mentoring and trade-offs",
+}
+
+REALISM = (
+    "Realism mode: behave like a real interviewer. Never correct the candidate's language "
+    "or give hints about their mistakes."
+)
+LEARNING = (
+    "Learning mode: you may briefly and kindly rephrase the candidate's wrong phrase "
+    "in passing, without stopping the interview."
+)
+REQUESTS = (
+    "If the candidate asks you to repeat, say your last question again in the same words, "
+    "a bit slower. If they ask to simplify or do not understand, rephrase your last "
+    "question with simpler words and shorter sentences."
+)
 
 
-def build_instructions(config: SessionConfig) -> str:
-    scope = ", ".join(config.scope)
-    return (
-        "You are a friendly but professional technical interviewer at a software company. "
-        f"You are interviewing a {config.tech_level.value} candidate about: {scope}. "
-        f"The candidate's English level is about {config.language_level.value}; "
-        "speak clearly and naturally at that level.\n"
-        "Rules for voice conversation:\n"
-        "- Ask one question at a time and keep each reply under three sentences.\n"
-        "- The first sentence of every reply must be short.\n"
-        "- Plain spoken text only: no lists, markdown, code or emojis.\n"
-        "- Do not correct the candidate's English during the interview.\n"
-        "Start by greeting the candidate and asking a short small-talk question."
+def candidate_block(profile: CVProfile | None) -> str:
+    if profile is None:
+        return "You have no CV for this candidate; learn about them by asking."
+    parts: list[str] = []
+    if profile.grade:
+        parts.append(f"CV grade: {profile.grade.value}.")
+    if profile.years_experience is not None:
+        parts.append(f"Experience: about {profile.years_experience:g} years.")
+    if profile.stack:
+        parts.append(f"Stack: {', '.join(profile.stack)}.")
+    if profile.summary:
+        parts.append(f"Summary: {profile.summary}")
+    for project in profile.projects[:5]:
+        tech = f" ({', '.join(project.technologies)})" if project.technologies else ""
+        parts.append(f"Project: {project.name}{tech}. {project.description}".strip())
+    return "What you know from the CV (use it for questions; do not recite it):\n" + "\n".join(
+        parts
     )
+
+
+def build_instructions(
+    config: SessionConfig,
+    stage: InterviewStage = InterviewStage.SMALL_TALK,
+    *,
+    profile: CVProfile | None = None,
+    suggestions: list[str] | None = None,
+) -> str:
+    """The full system prompt for the current moment of the interview."""
+    scope = ", ".join(config.scope)
+    language = {"en": "English"}.get(config.interview_language.split("-")[0], "the target language")
+    sections = [
+        ROLE,
+        f"Conduct the interview in {language}. The candidate's {language} level is about "
+        f"{config.language_level.value}. {CEFR_STYLE[config.language_level.value]}",
+        f"Interview topics: {scope}. The candidate applies as {config.tech_level.value}; "
+        f"focus on {DEPTH[config.tech_level]}.",
+        candidate_block(profile),
+        STAGE_GUIDE[stage],
+        REALISM if config.mode is InterviewMode.REALISM else LEARNING,
+        REQUESTS,
+        VOICE_RULES,
+    ]
+    if suggestions:
+        sections.append("Question ideas you may use, in your own words: " + " | ".join(suggestions))
+    return "\n\n".join(sections)

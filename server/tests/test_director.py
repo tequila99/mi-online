@@ -1,0 +1,172 @@
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
+
+import pytest
+
+from mockint.adapters.null_question_source import NullQuestionSource
+from mockint.application.director import InterviewDirector
+from mockint.application.interviewer import build_instructions
+from mockint.application.scenario import stage_starts
+from mockint.application.text_interview import TextInterview
+from mockint.domain.cv import CVProfile, CVProject
+from mockint.domain.llm import ChatMessage
+from mockint.domain.session import InterviewMode, InterviewStage, SessionConfig, TechLevel
+from mockint.ports import QuestionSource
+from tests.test_scenario import Clock
+
+_null: type[QuestionSource] = NullQuestionSource
+
+
+def _config(**overrides: Any) -> SessionConfig:
+    data: dict[str, Any] = {
+        "scope": ["postgres", "system design"],
+        "tech_level": "senior",
+        "language_level": "B1",
+        "duration_min": 30,
+    }
+    return SessionConfig.model_validate({**data, **overrides})
+
+
+PROFILE = CVProfile(
+    grade=TechLevel.SENIOR,
+    stack=["python", "postgres"],
+    years_experience=8,
+    summary="Backend engineer.",
+    projects=[CVProject(name="Billing", description="Payments core.", technologies=["kafka"])],
+)
+
+
+def test_prompt_contains_every_part() -> None:
+    text = build_instructions(_config(), InterviewStage.TECHNICAL, profile=PROFILE)
+    assert "postgres, system design" in text
+    assert "Stage: technical" in text
+    assert "level is about B1" in text
+    assert "clear, simple sentences" in text  # CEFR style
+    assert "Stack: python, postgres" in text
+    assert "Project: Billing (kafka)" in text
+    assert "Never correct the candidate" in text
+    assert "repeat" in text
+
+
+def test_prompt_differs_by_stage_level_and_mode() -> None:
+    config = _config()
+    assert build_instructions(config, InterviewStage.WRAP_UP) != build_instructions(
+        config, InterviewStage.TECHNICAL
+    )
+    assert "Stage: wrap-up" in build_instructions(config, InterviewStage.WRAP_UP)
+    assert "Speak slowly" in build_instructions(_config(language_level="A1"))
+    learning = build_instructions(_config(mode=InterviewMode.LEARNING))
+    assert "Learning mode" in learning
+    assert "Never correct" not in learning
+
+
+def test_prompt_without_cv_asks_instead() -> None:
+    assert "no CV" in build_instructions(_config())
+
+
+def test_prompt_includes_question_suggestions() -> None:
+    text = build_instructions(_config(), InterviewStage.TECHNICAL, suggestions=["What is MVCC?"])
+    assert "What is MVCC?" in text
+
+
+class Bank:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def suggest(self, **kwargs: Any) -> list[str]:
+        self.calls.append(kwargs)
+        return ["Explain MVCC"]
+
+
+async def test_director_asks_the_bank_only_in_the_technical_stage() -> None:
+    clock = Clock()
+    bank = Bank()
+    director = InterviewDirector(_config(), clock=clock, questions=bank)
+    director.start()
+    assert "Explain MVCC" not in await director.instructions()
+
+    clock.now += stage_starts(30 * 60)[InterviewStage.TECHNICAL] + 1
+    assert director.tick() is not None
+    director.note_asked("Tell me about indexes.")
+    assert "Explain MVCC" in await director.instructions()
+    assert bank.calls[0]["asked"] == ["Tell me about indexes."]
+    assert bank.calls[0]["scope"] == ["postgres", "system design"]
+
+
+def test_user_turn_note_only_for_russian() -> None:
+    director = InterviewDirector(_config(), clock=Clock())
+    assert director.user_turn_note("I used Postgres") is None
+    note = director.user_turn_note("Я использовал Postgres")
+    assert note is not None
+    assert "English" in note
+    assert director.user_turn_note("Hello", language="ru") is not None
+
+
+class ScriptedLLM:
+    """Records the prompts it receives and streams a fixed reply in two chunks."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[ChatMessage]] = []
+
+    async def stream(self, messages: Sequence[ChatMessage], *, model: str) -> AsyncIterator[str]:
+        self.calls.append(list(messages))
+        for chunk in ("Hello, ", "tell me more."):
+            yield chunk
+
+
+async def _collect(stream: AsyncIterator[str]) -> str:
+    return "".join([d async for d in stream])
+
+
+async def test_text_interview_runs_stages_and_keeps_history() -> None:
+    clock = Clock()
+    llm = ScriptedLLM()
+    interview = TextInterview(
+        InterviewDirector(_config(), clock=clock, profile=PROFILE),
+        llm,  # type: ignore[arg-type]
+        "m",
+    )
+    first = interview.begin()
+    assert first.to_stage is InterviewStage.SMALL_TALK
+
+    assert await _collect(interview.opening()) == "Hello, tell me more."
+    assert "Stage: small talk" in llm.calls[0][0].content
+
+    clock.now += stage_starts(30 * 60)[InterviewStage.EXPERIENCE] + 1
+    await _collect(interview.answer("I am fine, thanks."))
+    system, *rest = llm.calls[1]
+    assert "Stage: experience" in system.content
+    assert [m.role for m in rest] == ["assistant", "user"]
+    assert [c.to_stage for c in interview.changes] == [
+        InterviewStage.SMALL_TALK,
+        InterviewStage.EXPERIENCE,
+    ]
+
+
+async def test_text_interview_notes_for_russian_and_requests() -> None:
+    llm = ScriptedLLM()
+    interview = TextInterview(
+        InterviewDirector(_config(), clock=Clock()),
+        llm,  # type: ignore[arg-type]
+        "m",
+    )
+    interview.begin()
+    await _collect(interview.answer("Я не понимаю"))
+    assert llm.calls[0][-1].role == "system"
+    assert "continue in English" in llm.calls[0][-1].content
+
+    await _collect(interview.request("simplify"))
+    assert "simpler words" in llm.calls[1][-1].content
+    await _collect(interview.request("repeat"))
+    assert "repeat" in llm.calls[2][-1].content.lower()
+
+
+@pytest.mark.parametrize("minutes", [15, 30, 45])
+def test_director_is_over_after_the_duration(minutes: int) -> None:
+    clock = Clock()
+    director = InterviewDirector(_config(duration_min=minutes), clock=clock)
+    director.start()
+    assert not director.is_over
+    clock.now += minutes * 60
+    assert director.is_over
+    assert director.remaining_s == 0

@@ -18,6 +18,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from mockint.agent.segment import Segment
+from mockint.application.scenario import StageChange
 from mockint.domain.common import utc_now
 from mockint.domain.events import (
     AgentTurnEvent,
@@ -31,6 +32,10 @@ from mockint.domain.events import (
     SessionEvent,
     SessionStartedEvent,
     SessionStartedPayload,
+    StageChangedEvent,
+    StageChangedPayload,
+    UserRequestEvent,
+    UserRequestPayload,
     UserTurnEvent,
     UserTurnPayload,
 )
@@ -176,6 +181,23 @@ class SessionRecorder:
         self._last_user = None  # metrics of a user turn belong to one reply only
         if payload.total_ms is not None or payload.llm_ttft_ms is not None:
             self._emit(MetricsEvent(**self._envelope(), payload=payload))
+
+    def on_stage_changed(self, change: StageChange) -> None:
+        if not self._closed:
+            self._emit(
+                StageChangedEvent(
+                    **self._envelope(),
+                    payload=StageChangedPayload(
+                        from_stage=change.from_stage,
+                        to_stage=change.to_stage,
+                        reason=change.reason,
+                    ),
+                )
+            )
+
+    def on_user_request(self, kind: Literal["repeat", "simplify"]) -> None:
+        if not self._closed:
+            self._emit(UserRequestEvent(**self._envelope(), payload=UserRequestPayload(kind=kind)))
 
     def on_error(self, component: str, code: str, message: str) -> None:
         if not self._closed:

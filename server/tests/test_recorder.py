@@ -178,7 +178,7 @@ async def test_turn_wav_keeps_pauses(tmp_path: Path, recorder: SessionRecorder) 
 
 async def test_language_and_fallback_text(tmp_path: Path, recorder: SessionRecorder) -> None:
     await recorder.start()
-    russian = "привет как дела у тебя"  # noqa: RUF001
+    russian = "привет как дела у тебя"
     recorder.on_segment(_segment(T0 + 1.0, T0 + 2.0, russian, lang="ru"))
     recorder.on_segment(_segment(T0 + 2.5, T0 + 3.0, "ok", lang="en"))
     recorder.on_user_message(UserMessage(text="x", stopped_speaking_at=T0 + 3.0))
@@ -217,3 +217,27 @@ async def test_close_is_idempotent_and_resumes_seq(
         "session_started",
         "session_ended",
     ]
+
+
+async def test_stage_change_and_user_request_are_logged(
+    recorder: SessionRecorder, tmp_path: Path
+) -> None:
+    from mockint.application.scenario import StageChange
+    from mockint.domain.events import StageChangedEvent, UserRequestEvent
+    from mockint.domain.session import InterviewStage
+
+    await recorder.start()
+    recorder.on_stage_changed(StageChange(None, InterviewStage.SMALL_TALK, "timer", 0.0))
+    recorder.on_stage_changed(
+        StageChange(InterviewStage.SMALL_TALK, InterviewStage.EXPERIENCE, "timer", 90.0)
+    )
+    recorder.on_user_request("repeat")
+    await recorder.close("user")
+
+    events = await JsonlSessionEventLog(tmp_path / "sessions").read(SESSION)
+    stages = [e for e in events if isinstance(e, StageChangedEvent)]
+    assert [(e.payload.from_stage, e.payload.to_stage) for e in stages] == [
+        (None, InterviewStage.SMALL_TALK),
+        (InterviewStage.SMALL_TALK, InterviewStage.EXPERIENCE),
+    ]
+    assert next(e for e in events if isinstance(e, UserRequestEvent)).payload.kind == "repeat"

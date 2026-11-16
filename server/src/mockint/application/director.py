@@ -1,0 +1,92 @@
+"""The interview director: what the interviewer should do right now (plan S4).
+
+It owns the state (stage, clock, questions already asked) and produces the system
+prompt and per-turn notes. It does *not* call the LLM: the live voice loop belongs to
+LiveKit and the text loop to :mod:`mockint.application.text_interview`, both drive the
+same director, so prompts can be debugged without voice.
+"""
+
+from collections.abc import Callable, Sequence
+from typing import Literal
+
+from mockint.application.interviewer import build_instructions
+from mockint.application.language import is_russian, switch_to_target_language_note
+from mockint.application.scenario import StageChange, StageMachine
+from mockint.domain.cv import CVProfile
+from mockint.domain.session import InterviewStage, SessionConfig
+from mockint.ports import QuestionSource
+
+RequestKind = Literal["repeat", "simplify"]
+
+_REQUEST_NOTES: dict[RequestKind, str] = {
+    "repeat": "The candidate asked you to repeat. Say your last question again, same words.",
+    "simplify": (
+        "The candidate did not understand. Rephrase your last question with simpler words "
+        "and shorter sentences."
+    ),
+}
+
+
+class InterviewDirector:
+    def __init__(
+        self,
+        config: SessionConfig,
+        *,
+        clock: Callable[[], float],
+        profile: CVProfile | None = None,
+        questions: QuestionSource | None = None,
+    ) -> None:
+        self._config = config
+        self._profile = profile
+        self._questions = questions
+        self._machine = StageMachine(config.duration_min * 60.0, clock)
+        self._asked: list[str] = []
+
+    @property
+    def stage(self) -> InterviewStage:
+        return self._machine.stage
+
+    @property
+    def remaining_s(self) -> float:
+        return self._machine.remaining_s
+
+    @property
+    def is_over(self) -> bool:
+        return self._machine.is_over
+
+    def start(self) -> StageChange:
+        return self._machine.start()
+
+    def tick(self) -> StageChange | None:
+        """Call before each interviewer turn and on a timer; returns a change when due."""
+        return self._machine.tick()
+
+    def note_asked(self, interviewer_text: str) -> None:
+        """Remember what the interviewer said, so the question bank can avoid repeats."""
+        self._asked.append(interviewer_text)
+
+    async def instructions(self) -> str:
+        suggestions: list[str] = []
+        if self._questions is not None and self.stage is InterviewStage.TECHNICAL:
+            suggestions = await self._questions.suggest(
+                stage=self.stage,
+                scope=self._config.scope,
+                tech_level=self._config.tech_level,
+                asked=self._asked,
+            )
+        return build_instructions(
+            self._config, self.stage, profile=self._profile, suggestions=suggestions
+        )
+
+    def user_turn_note(self, text: str, language: str | None = None) -> str | None:
+        """An extra system note for the reply to this user turn, or ``None``."""
+        if is_russian(text, language):
+            return switch_to_target_language_note(self._config.interview_language)
+        return None
+
+    def request_note(self, kind: RequestKind) -> str:
+        return _REQUEST_NOTES[kind]
+
+    @property
+    def asked(self) -> Sequence[str]:
+        return tuple(self._asked)
