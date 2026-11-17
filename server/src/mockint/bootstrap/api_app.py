@@ -1,4 +1,3 @@
-import httpx2
 import uvicorn
 from fastapi import FastAPI
 
@@ -6,8 +5,8 @@ from mockint import __version__
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
 from mockint.adapters.null_pronunciation import NullPronunciationScorer
-from mockint.adapters.openrouter_llm import OpenRouterChatLLM
 from mockint.adapters.postgres.db import create_engine, create_session_factory
+from mockint.adapters.postgres.job_queue import PostgresJobQueue
 from mockint.adapters.postgres.repositories import (
     PostgresCVRepository,
     PostgresLevelHistoryRepository,
@@ -22,6 +21,7 @@ from mockint.api.deps import Services
 from mockint.application.cv import CVService
 from mockint.application.sessions import SessionService
 from mockint.bootstrap.livekit_tokens import LiveKitTokenIssuer
+from mockint.bootstrap.llm import build_chat_llm
 from mockint.config import Settings
 
 
@@ -33,14 +33,7 @@ def build_services(settings: Settings) -> Services:
     sessions = PostgresSessionRepository(db)
     # The agent records events under <blob_root>/sessions/<session_id>/events.jsonl.
     events = JsonlSessionEventLog(settings.blob_root / "sessions")
-    llm = OpenRouterChatLLM(
-        httpx2.AsyncClient(
-            base_url=settings.openrouter_base_url,
-            headers={"Authorization": f"Bearer {settings.openrouter_api_key.get_secret_value()}"},
-            timeout=60.0,
-        ),
-        fallback_models=settings.interviewer_fallback_models,
-    )
+    llm = build_chat_llm(settings)
     tokens = LiveKitTokenIssuer(
         api_key=settings.livekit_api_key,
         api_secret=settings.livekit_api_secret.get_secret_value(),
@@ -57,6 +50,7 @@ def build_services(settings: Settings) -> Services:
         reports=PostgresReportRepository(db),
         levels=PostgresLevelHistoryRepository(db),
         events=events,
+        jobs=PostgresJobQueue(db),
         cv_service=CVService(
             blobs=blobs,
             cvs=cvs,

@@ -1,0 +1,53 @@
+{
+  "config": {
+    "scope": [
+      "postgres",
+      "backend"
+    ],
+    "tech_level": "middle",
+    "language_level": "B1",
+    "duration_min": 30
+  },
+  "turns": [
+    {
+      "question": "How long have you been working with PostgreSQL?",
+      "answer": "I am working with Postgres since three years. Mostly I make queries and sometimes I optimize slow queries."
+    },
+    {
+      "question": "What would you do to speed up a slow query?",
+      "answer": "First I would look at explain analyze. Then I check if there is index on the column in where clause, and if not I will add the index."
+    },
+    {
+      "question": "What is the downside of adding many indexes?",
+      "answer": "The writes become more slow, because database must update all indexes. Also they take a lot of place on the disk."
+    }
+  ],
+  "expect": {
+    "cefr": [
+      "B1",
+      "B2"
+    ],
+    "issues": [
+      {
+        "turn": 0,
+        "quote": "I am working with Postgres since three years",
+        "category": "grammar"
+      },
+      {
+        "turn": 1,
+        "quote": "if there is index on the column",
+        "category": "grammar"
+      },
+      {
+        "turn": 2,
+        "quote": "more slow",
+        "category": "grammar"
+      }
+    ],
+    "tech_avg": [
+      5,
+      9
+    ]
+  },
+  "id": "b1_middle_typical_errors"
+}

@@ -129,6 +129,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/{session_id}/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Report Evaluation
+         * @description Queue (or re-run) the evaluation of a finished session; follow it via ``/stream``.
+         */
+        post: operations["requestEvaluation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/{session_id}/status": {
         parameters: {
             query?: never;
@@ -584,12 +604,30 @@ export interface components {
             /** Prompt Version */
             prompt_version: string;
         };
+        /**
+         * Progress
+         * @description Comparison with earlier sessions, computed by code from ``level_history``.
+         */
+        Progress: {
+            /** Cefr Change */
+            cefr_change?: ("up" | "same" | "down") | null;
+            previous_cefr?: components["schemas"]["CEFRLevel"] | null;
+            /**
+             * Sessions Compared
+             * @default 0
+             */
+            sessions_compared: number;
+            /** Topics */
+            topics?: components["schemas"]["TopicProgress"][];
+        };
         /** Report */
         Report: {
             /** Answers */
             answers: components["schemas"]["AnswerReview"][];
             language: components["schemas"]["LanguageAssessment"];
             meta: components["schemas"]["ReportMeta"];
+            /** @description Null for the first session or when no history exists */
+            progress?: components["schemas"]["Progress"] | null;
             /**
              * Report Schema Version
              * @default 1
@@ -917,6 +955,15 @@ export interface components {
          * @enum {string}
          */
         TechLevel: "junior" | "middle" | "senior" | "lead";
+        /** TopicProgress */
+        TopicProgress: {
+            /** Current Score */
+            current_score: number;
+            /** Previous Score */
+            previous_score: number;
+            /** Topic */
+            topic: string;
+        };
         /** TopicScore */
         TopicScore: {
             /** Comment */
@@ -1345,6 +1392,49 @@ export interface operations {
             };
             /** @description Report is not ready */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    requestEvaluation: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,5 +1,5 @@
 .PHONY: up down logs migrate migration contracts contracts-check check check-server check-web \
-	agent-download agent-console agent-devices agent-dev dev-token latency interview-text
+	agent-download agent-console agent-devices agent-dev dev-token latency interview-text worker eval-golden
 
 SERVER := cd server &&
 # Agent tooling runs from the repo root so .env and ./data are shared with docker compose.
@@ -84,6 +84,14 @@ latency:
 # Interviewer in the terminal, no voice: make interview-text ARGS="--minutes 15 --speed 30"
 interview-text:
 	$(AGENT) server/scripts/text_interview.py $(ARGS)
+
+# Evaluator worker on the host (the compose `worker` service does the same in Docker).
+worker:
+	uv run --project server mockint-worker
+
+# Evaluator regression on the golden set, with the real models (costs OpenRouter requests).
+eval-golden:
+	$(AGENT) server/scripts/eval_golden.py $(ARGS)
 
 check-web:
 	$(WEB) pnpm run lint

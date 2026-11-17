@@ -1,0 +1,33 @@
+{
+  "config": {
+    "scope": [
+      "architecture",
+      "team leadership"
+    ],
+    "tech_level": "lead",
+    "language_level": "C1",
+    "duration_min": 45
+  },
+  "turns": [
+    {
+      "question": "How do you decide when to split a monolith?",
+      "answer": "I try to resist the urge until the organisational pain is real: when teams keep blocking each other on releases, or one component has a radically different scaling profile. A split is mostly a communication boundary, and only secondarily a technical one."
+    },
+    {
+      "question": "How do you handle a senior engineer who disagrees with your decision?",
+      "answer": "I make sure I understand the objection first, because quite often it carries information I lack. If we still disagree, I write the decision down together with the trade-offs and the date when we will revisit it, so that disagreeing and committing stay compatible."
+    }
+  ],
+  "expect": {
+    "cefr": [
+      "C1",
+      "C2"
+    ],
+    "issues": [],
+    "tech_avg": [
+      6,
+      10
+    ]
+  },
+  "id": "c1_lead_fluent"
+}

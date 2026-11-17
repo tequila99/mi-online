@@ -7,6 +7,7 @@ from mockint.ports.batch_stt import BatchSTT
 from mockint.ports.blob_store import BlobStore
 from mockint.ports.chat_llm import ChatLLM
 from mockint.ports.cv_text import CVTextError, CVTextExtractor
+from mockint.ports.job_queue import JobQueue
 from mockint.ports.pronunciation import PronunciationScorer
 from mockint.ports.question_source import QuestionSource
 from mockint.ports.repositories import (
@@ -27,6 +28,7 @@ __all__ = [
     "CVTextError",
     "CVTextExtractor",
     "ChatLLM",
+    "JobQueue",
     "LevelHistoryRepository",
     "PronunciationScorer",
     "QuestionSource",

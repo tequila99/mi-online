@@ -1,0 +1,43 @@
+{
+  "config": {
+    "scope": [
+      "python",
+      "backend"
+    ],
+    "tech_level": "middle",
+    "language_level": "B1",
+    "duration_min": 30
+  },
+  "turns": [
+    {
+      "question": "What is the difference between a list and a tuple in Python?",
+      "answer": "Um, tuple is, like, you cannot change it. And list you can, uh, change. I think, yes, this is all difference."
+    },
+    {
+      "question": "How does the Python garbage collector work?",
+      "answer": "Hmm, I do not remember exactly. I think it, uh, delete objects when nobody use them. Maybe there is some counter."
+    },
+    {
+      "question": "What is the GIL?",
+      "answer": "GIL, uh, it is something about threads. I never, like, worked with this, I always use, how to say, processes."
+    }
+  ],
+  "expect": {
+    "cefr": [
+      "A2",
+      "B1"
+    ],
+    "issues": [
+      {
+        "turn": 1,
+        "quote": "delete objects when nobody use them",
+        "category": "grammar"
+      }
+    ],
+    "tech_avg": [
+      1,
+      5
+    ]
+  },
+  "id": "b1_fillers_weak_technical"
+}

@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -268,6 +268,18 @@ class PostgresLevelHistoryRepository:
 
     async def add_many(self, entries: Sequence[LevelHistoryRecord]) -> None:
         async with self._factory.begin() as db:
+            db.add_all(t.LevelHistoryRow(**e.model_dump()) for e in entries)
+
+    async def replace_for_session(
+        self, user_id: UUID, session_id: UUID, entries: Sequence[LevelHistoryRecord]
+    ) -> None:
+        async with self._factory.begin() as db:
+            await db.execute(
+                delete(t.LevelHistoryRow).where(
+                    t.LevelHistoryRow.user_id == user_id,
+                    t.LevelHistoryRow.session_id == session_id,
+                )
+            )
             db.add_all(t.LevelHistoryRow(**e.model_dump()) for e in entries)
 
     async def list_for_user(

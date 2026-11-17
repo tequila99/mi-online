@@ -32,6 +32,7 @@ from mockint.agent.recorder import SessionRecorder
 from mockint.agent.session import RecorderBinding, TurnSettings, build_session, finish
 from mockint.application.director import InterviewDirector
 from mockint.application.session_naming import config_from_metadata, session_id_from_room
+from mockint.bootstrap.session_lifecycle import finalize_session, mark_started
 from mockint.bootstrap.voice import (
     build_stt,
     build_tts,
@@ -124,6 +125,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
             recordings_dir=sessions_root,
         )
         await client.aclose()
+        await finalize_session(session_id, recorder.end_reason, settings)
 
     ctx.add_shutdown_callback(on_shutdown)
     logger.info("session %s started (room %s)", session_id, ctx.room.name)
@@ -148,6 +150,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         record={"audio": True, "traces": False, "logs": False, "transcript": False},
     )
     agent.start_timer(session)
+    await mark_started(session_id, settings)
     session.generate_reply()
 
 

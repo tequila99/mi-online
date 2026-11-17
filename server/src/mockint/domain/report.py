@@ -100,12 +100,30 @@ class ReportMeta(StrictModel):
     technical_pass: PassInfo
 
 
+class TopicProgress(StrictModel):
+    topic: str
+    previous_score: Score
+    current_score: Score
+
+
+class Progress(StrictModel):
+    """Comparison with earlier sessions, computed by code from ``level_history``."""
+
+    previous_cefr: CEFRLevel | None = None
+    cefr_change: Literal["up", "same", "down"] | None = None
+    topics: list[TopicProgress] = Field(default_factory=list)
+    sessions_compared: int = Field(ge=0, default=0)
+
+
 class Report(StrictModel):
     report_schema_version: Literal[1] = REPORT_SCHEMA_VERSION
     meta: ReportMeta
     language: LanguageAssessment
     technical: list[TopicScore]
     answers: list[AnswerReview]
+    progress: Progress | None = Field(
+        default=None, description="Null for the first session or when no history exists"
+    )
 
 
 def find_span(text: str, quote: str, start_from: int = 0) -> tuple[int, int] | None:

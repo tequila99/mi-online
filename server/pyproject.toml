@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 mockint-api = "mockint.bootstrap.api_app:main"
+mockint-worker = "mockint.bootstrap.worker:main"
 
 [project.optional-dependencies]
 # Live voice agent (S1). STT/TTS run as separate OpenAI-compatible services, so no CUDA here.

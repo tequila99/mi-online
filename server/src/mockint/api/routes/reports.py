@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 
 from mockint.api.deps import ServicesDep, UserDep
 from mockint.api.schemas import ApiError, ReportStatus, ReportSummary
+from mockint.application.evaluation.service import request_evaluation
 from mockint.domain.records import ReportRecord
 from mockint.domain.records import ReportStatus as ReportState
 from mockint.domain.report import Report
@@ -66,6 +67,28 @@ async def get_report_status(
     if rec is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Report not found")
     return _status(rec)
+
+
+@router.post(
+    "/{session_id}/evaluate",
+    operation_id="requestEvaluation",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=_NOT_FOUND,
+)
+async def request_report_evaluation(
+    session_id: UUID, services: ServicesDep, user_id: UserDep
+) -> ReportStatus:
+    """Queue (or re-run) the evaluation of a finished session; follow it via ``/stream``."""
+    record = await request_evaluation(
+        jobs=services.jobs,
+        reports=services.reports,
+        sessions=services.sessions,
+        user_id=user_id,
+        session_id=session_id,
+    )
+    if record is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found")
+    return _status(record)
 
 
 @router.get(

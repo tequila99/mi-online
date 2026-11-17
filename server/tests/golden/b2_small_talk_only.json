@@ -1,0 +1,30 @@
+{
+  "id": "b2_small_talk_only",
+  "config": {
+    "scope": [
+      "postgres",
+      "system design"
+    ],
+    "tech_level": "senior",
+    "language_level": "B2",
+    "duration_min": 15
+  },
+  "turns": [
+    {
+      "question": "Hi! Thanks for joining. How is your day going?",
+      "answer": "Hi, thanks. It's going well, I've been working since the morning, but I'm glad to have this conversation."
+    },
+    {
+      "question": "Did you have any trouble finding the place today?",
+      "answer": "No, not at all. I work remotely, so I just opened the link, and everything worked on the first try."
+    }
+  ],
+  "expect": {
+    "cefr": [
+      "B2",
+      "C1"
+    ],
+    "issues": [],
+    "tech_avg": null
+  }
+}

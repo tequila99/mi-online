@@ -1,0 +1,53 @@
+{
+  "config": {
+    "scope": [
+      "python",
+      "sql"
+    ],
+    "tech_level": "junior",
+    "language_level": "A2",
+    "duration_min": 15
+  },
+  "turns": [
+    {
+      "question": "Tell me about your experience with Python.",
+      "answer": "I am work with Python one year. I make small website and scripts for my company."
+    },
+    {
+      "question": "What is a primary key in SQL?",
+      "answer": "Primary key is, uh, it is the column what is unique. Every row have different value."
+    },
+    {
+      "question": "How do you test your code?",
+      "answer": "I not write many tests. Sometimes I run code and look if it is working good."
+    }
+  ],
+  "expect": {
+    "cefr": [
+      "A2",
+      "B1"
+    ],
+    "issues": [
+      {
+        "turn": 0,
+        "quote": "I am work with Python one year",
+        "category": "grammar"
+      },
+      {
+        "turn": 1,
+        "quote": "Every row have different value",
+        "category": "grammar"
+      },
+      {
+        "turn": 2,
+        "quote": "I not write many tests",
+        "category": "grammar"
+      }
+    ],
+    "tech_avg": [
+      2,
+      6
+    ]
+  },
+  "id": "a2_junior_basic"
+}

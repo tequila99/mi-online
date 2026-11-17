@@ -113,6 +113,12 @@ class ReportRepository(Protocol):
 class LevelHistoryRepository(Protocol):
     async def add_many(self, entries: Sequence[LevelHistoryRecord]) -> None: ...
 
+    async def replace_for_session(
+        self, user_id: UUID, session_id: UUID, entries: Sequence[LevelHistoryRecord]
+    ) -> None:
+        """Re-evaluation swaps the session's entries instead of duplicating them."""
+        ...
+
     async def list_for_user(
         self, user_id: UUID, *, kind: str | None = None, since: datetime | None = None
     ) -> list[LevelHistoryRecord]:

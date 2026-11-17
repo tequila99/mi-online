@@ -45,11 +45,32 @@ services:
         required: false
     environment:
       BLOB_ROOT: /data/blobs
+      # Taken from the shell or .env, so a key exported in the shell reaches the container too.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     volumes:
       - ./data/blobs:/data/blobs
     depends_on:
       postgres:
         condition: service_healthy
+
+  # Evaluates finished sessions from the Postgres job queue (plan S6).
+  worker:
+    build: ./server
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    network_mode: host
+    command: ["mockint-worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      BLOB_ROOT: /data/blobs
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    volumes:
+      - ./data/blobs:/data/blobs
+    depends_on:
+      api:
+        condition: service_healthy  # the api applies the migrations on start
+    restart: unless-stopped
 
   # Local STT (faster-whisper) and TTS (Kokoro) behind an OpenAI-compatible API (ADR-003 R1).
   speaches:

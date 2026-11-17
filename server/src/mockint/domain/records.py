@@ -115,3 +115,25 @@ class PracticeAttemptRecord(StrictModel):
     audio_key: str | None = None
     result: dict[str, Any] | None = None
     created_at: datetime
+
+
+class JobStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class JobRecord(StrictModel):
+    """Background job taken from the Postgres queue (plan S6)."""
+
+    id: UUID
+    user_id: UUID
+    kind: str
+    payload: dict[str, Any]
+    status: JobStatus
+    attempts: int
+    run_after: AwareDatetime
+    locked_until: AwareDatetime | None = None
+    last_error: str | None = None
+    created_at: AwareDatetime

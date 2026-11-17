@@ -10,6 +10,7 @@ from mockint.application.sessions import SessionService
 from mockint.ports import (
     BlobStore,
     CVRepository,
+    JobQueue,
     LevelHistoryRepository,
     PronunciationScorer,
     ReportRepository,
@@ -33,6 +34,7 @@ class Services:
     reports: ReportRepository
     levels: LevelHistoryRepository
     events: SessionEventLog
+    jobs: JobQueue
     cv_service: CVService
     session_service: SessionService
     # MVP has one owner (plan D6): every request acts as this user.

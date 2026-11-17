@@ -46,6 +46,14 @@ class Settings(BaseSettings):
         "meta-llama/llama-4-maverick",
     ]
 
+    # Post-session evaluator (plan S6): two independent passes with their own models.
+    evaluator_language_model: str = "google/gemini-2.5-flash"
+    evaluator_technical_model: str = "google/gemini-2.5-flash"
+    job_lease_s: float = 300.0
+    job_max_attempts: int = 3
+    job_backoff_s: float = 30.0
+    job_poll_s: float = 2.0
+
     vad_min_silence_s: float = 0.35
     endpointing_min_s: float = 0.5
     endpointing_max_s: float = 3.0

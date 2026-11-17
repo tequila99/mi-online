@@ -1,0 +1,37 @@
+{
+  "config": {
+    "scope": [
+      "system design",
+      "kafka"
+    ],
+    "tech_level": "senior",
+    "language_level": "B2",
+    "duration_min": 45
+  },
+  "turns": [
+    {
+      "question": "How would you guarantee that a message is processed exactly once?",
+      "answer": "Strictly speaking, exactly-once delivery is not achievable end to end, so I aim for at-least-once delivery combined with idempotent consumers. In practice that means a deduplication key stored together with the side effect in one transaction."
+    },
+    {
+      "question": "What happens when a consumer is slower than the producer?",
+      "answer": "The lag grows, so first I would measure it per partition. Then I'd scale the consumer group up to the partition count, and if that is not enough I would look at batching or moving the heavy work to a separate pipeline."
+    },
+    {
+      "question": "How do you choose the number of partitions?",
+      "answer": "It depends on the target throughput and on the maximum parallelism I want on the consumer side. I usually start from the expected peak, add some headroom, because increasing the number later breaks the ordering by key."
+    }
+  ],
+  "expect": {
+    "cefr": [
+      "B2",
+      "C1"
+    ],
+    "issues": [],
+    "tech_avg": [
+      7,
+      10
+    ]
+  },
+  "id": "b2_senior_strong"
+}

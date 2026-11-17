@@ -104,6 +104,7 @@ class SessionRecorder:
         )
         self._writer: asyncio.Task[None] | None = None
         self._closed = False
+        self.end_reason: EndReason | None = None
         self._recent_texts: list[str] = []
 
     # --- lifecycle ------------------------------------------------------------
@@ -126,6 +127,7 @@ class SessionRecorder:
         if self._closed:
             return
         self._closed = True
+        self.end_reason = reason
         if self._pending:
             self._emit_user_turn(self._pending, fallback_text="")
             self._pending = []

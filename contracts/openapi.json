@@ -745,6 +745,53 @@
         "title": "PassInfo",
         "type": "object"
       },
+      "Progress": {
+        "additionalProperties": false,
+        "description": "Comparison with earlier sessions, computed by code from ``level_history``.",
+        "properties": {
+          "cefr_change": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "same",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cefr Change"
+          },
+          "previous_cefr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CEFRLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessions_compared": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sessions Compared",
+            "type": "integer"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/TopicProgress"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "title": "Progress",
+        "type": "object"
+      },
       "Report": {
         "additionalProperties": false,
         "properties": {
@@ -760,6 +807,17 @@
           },
           "meta": {
             "$ref": "#/components/schemas/ReportMeta"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Progress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for the first session or when no history exists"
           },
           "report_schema_version": {
             "const": 1,
@@ -1374,6 +1432,34 @@
         ],
         "title": "TechLevel",
         "type": "string"
+      },
+      "TopicProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "current_score": {
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Current Score",
+            "type": "integer"
+          },
+          "previous_score": {
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Previous Score",
+            "type": "integer"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "previous_score",
+          "current_score"
+        ],
+        "title": "TopicProgress",
+        "type": "object"
       },
       "TopicScore": {
         "additionalProperties": false,
@@ -2213,6 +2299,92 @@
           }
         },
         "summary": "Get Report",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/reports/{session_id}/evaluate": {
+      "post": {
+        "description": "Queue (or re-run) the evaluation of a finished session; follow it via ``/stream``.",
+        "operationId": "requestEvaluation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Report Evaluation",
         "tags": [
           "reports"
         ]
