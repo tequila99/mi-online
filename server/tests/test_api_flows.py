@@ -69,6 +69,7 @@ async def env(engine: AsyncEngine, migrated_url: str, tmp_path: Path) -> AsyncIt
         database_url=migrated_url,
         blob_root=tmp_path,
         livekit_api_secret=SecretStr("s" * 40),
+        allow_unauthenticated=True,
         cv_max_bytes=20_000,
     )
     services = build_services(settings)

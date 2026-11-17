@@ -1,0 +1,22 @@
+// Mobile-first: one column, content never wider than a phone-friendly measure.
+.app-page {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+// Error spans in a report transcript. The underline carries the meaning, so colour alone is
+// not the only signal.
+.issue-mark {
+  cursor: pointer;
+  text-decoration: underline wavy;
+  text-underline-offset: 3px;
+  border-radius: 3px;
+  &--grammar { background: rgba(214, 69, 69, 0.14); text-decoration-color: #d64545; }
+  &--vocabulary { background: rgba(224, 160, 48, 0.18); text-decoration-color: #e0a030; }
+  &--appropriateness { background: rgba(126, 87, 194, 0.16); text-decoration-color: #7e57c2; }
+  &--fluency { background: rgba(38, 166, 154, 0.16); text-decoration-color: #26a69a; }
+  &--terminology { background: rgba(63, 81, 181, 0.15); text-decoration-color: #3f51b5; }
+  &--pronunciation { background: rgba(120, 120, 120, 0.15); text-decoration-color: #777; }
+}

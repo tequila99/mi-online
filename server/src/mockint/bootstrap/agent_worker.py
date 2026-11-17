@@ -13,6 +13,7 @@ import os
 import time
 from uuid import UUID
 
+from livekit import rtc
 from livekit.agents import AgentServer, JobContext, JobProcess, cli, room_io
 from livekit.plugins import openai, silero
 
@@ -28,8 +29,9 @@ from mockint.adapters.postgres.repositories import (
     PostgresSessionRepository,
 )
 from mockint.agent.connection import ConnectionWatcher
+from mockint.agent.controls import ControlError, SessionControls
 from mockint.agent.interviewer_agent import InterviewerAgent
-from mockint.agent.recorder import SessionRecorder
+from mockint.agent.recorder import EndReason, SessionRecorder
 from mockint.agent.session import RecorderBinding, TurnSettings, build_session, finish
 from mockint.application.director import InterviewDirector
 from mockint.application.session_naming import config_from_metadata, session_id_from_room
@@ -56,6 +58,28 @@ def prewarm(proc: JobProcess, *, settings: Settings) -> None:
     )
     # The first STT request after a speaches restart takes ~7 s; pay it before a user joins.
     warm_up_speech(profile_for("en", settings), settings)
+
+
+CONTROL_ERROR_CODE = 1500  # application-defined RPC error codes start at 1001
+
+
+def register_controls(participant: rtc.LocalParticipant, controls: SessionControls) -> None:
+    """Expose the candidate's commands as RPC methods ``request`` and ``end``."""
+
+    async def request(data: rtc.RpcInvocationData) -> str:
+        try:
+            return await controls.request(data.caller_identity, data.payload)
+        except ControlError as exc:
+            raise rtc.RpcError(CONTROL_ERROR_CODE, str(exc)) from exc
+
+    async def end(data: rtc.RpcInvocationData) -> str:
+        try:
+            return await controls.end(data.caller_identity)
+        except ControlError as exc:
+            raise rtc.RpcError(CONTROL_ERROR_CODE, str(exc)) from exc
+
+    participant.register_rpc_method("request", request)
+    participant.register_rpc_method("end", end)
 
 
 async def load_cv_profile(session_id: UUID, settings: Settings) -> CVProfile | None:
@@ -148,11 +172,17 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
 
     ctx.add_shutdown_callback(stop_timer)
 
+    async def end_session(reason: EndReason) -> None:
+        await binding.drain()
+        await recorder.close(reason)
+        session.shutdown()
+
     async def end_after_grace() -> None:
         """The candidate did not come back within the reconnect window (plan S7)."""
-        await binding.drain()
-        await recorder.close("disconnect")
-        session.shutdown()
+        await end_session("disconnect")
+
+    async def end_on_request() -> None:
+        await end_session("user")
 
     async def welcome_back() -> None:
         session.generate_reply(
@@ -169,6 +199,15 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     )
     ctx.room.on("participant_disconnected", lambda p: watcher.participant_disconnected(p.identity))
     ctx.room.on("participant_connected", lambda p: watcher.participant_connected(p.identity))
+
+    controls = SessionControls(
+        candidate_identity=CANDIDATE_IDENTITY,
+        director=director,
+        recorder=recorder,
+        reply=lambda note: session.generate_reply(instructions=note),
+        end=end_on_request,
+    )
+    register_controls(ctx.room.local_participant, controls)
 
     async def stop_watcher() -> None:
         watcher.stop()

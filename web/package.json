@@ -5,35 +5,44 @@
   "type": "module",
   "packageManager": "pnpm@10.20.0",
   "scripts": {
-    "dev": "vite",
-    "build": "vue-tsc --build && vite build",
-    "preview": "vite preview",
-    "typecheck": "vue-tsc --build",
+    "dev": "quasar dev",
+    "build": "quasar build",
+    "typecheck": "vue-tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "gen:api": "openapi-typescript ../contracts/openapi.json -o src/api/schema.d.ts"
+    "gen:api": "openapi-typescript ../contracts/openapi.json -o src/api/schema.d.ts",
+    "postinstall": "node -e \"require('node:fs').existsSync('quasar.config.ts')&&require('node:child_process').execSync('quasar prepare --silent',{stdio:'inherit'})\""
   },
   "dependencies": {
+    "livekit-client": "^2.24.1",
     "openapi-fetch": "^0.17.0",
     "pinia": "^4.1.0",
     "vue": "^3.5.45",
     "vue-router": "^5.5.1"
   },
   "devDependencies": {
+    "@mdi/js": "^7.4.47",
+    "@quasar/app-vite": "^3.10.4",
+    "@quasar/extras": "^2.1.0",
     "@types/node": "^24.19.2",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vue/eslint-config-typescript": "^14.9.0",
     "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",
+    "autoprefixer": "^10.6.2",
     "eslint": "^10.15.0",
     "eslint-plugin-vue": "^10.12.1",
     "jiti": "^2.7.0",
     "jsdom": "^31.0.1",
     "openapi-typescript": "^7.13.0",
+    "postcss": "^8.5.33",
+    "quasar": "^2.35.4",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.72.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.0",
     "vue-tsc": "^3.3.14"
-  }
+  },
+  "productName": "Mock Interviews",
+  "description": "Mock interviews in a foreign language with an AI interviewer"
 }

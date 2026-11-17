@@ -1,5 +1,5 @@
 .PHONY: up down logs migrate migration contracts contracts-check check check-server check-web \
-	agent-download agent-console agent-devices agent-dev dev-token latency interview-text worker eval-golden
+	agent-download agent-console agent-devices agent-dev dev-token latency interview-text worker eval-golden web-dev web-build
 
 SERVER := cd server &&
 # Agent tooling runs from the repo root so .env and ./data are shared with docker compose.
@@ -92,6 +92,13 @@ worker:
 # Evaluator regression on the golden set, with the real models (costs OpenRouter requests).
 eval-golden:
 	$(AGENT) server/scripts/eval_golden.py $(ARGS)
+
+# Web client with hot reload on http://localhost:9000 (proxies /api to localhost:8000).
+web-dev:
+	$(WEB) pnpm run dev
+
+web-build:
+	$(WEB) pnpm run build
 
 check-web:
 	$(WEB) pnpm run lint

@@ -1,0 +1,42 @@
+// Quasar CLI + Vite, SPA mode (ADR-002). Layout follows the reference repo tequila99/githuman.
+// https://v2.quasar.dev/quasar-cli-vite/quasar-config-file
+
+import { defineConfig } from '#q-app'
+
+export default defineConfig(() => ({
+  // 'pinia' first: later boot files may use stores (see src/boot/pinia.ts).
+  boot: ['pinia', 'icons', 'api'],
+
+  css: ['app.scss'],
+
+  extras: ['roboto-font'],
+
+  build: {
+    target: { browser: ['chrome103', 'edge111', 'firefox114', 'safari16.4', 'ios16.4'] },
+    typescript: { strict: true, vueShim: true },
+    // Hash routing: a Telegram Mini App and any static host work without a fallback rule.
+    vueRouterMode: 'hash',
+    filenameBasedRouting: false,
+    distDir: 'dist',
+  },
+
+  devServer: {
+    open: false,
+    proxy: {
+      // Object form, as in the reference: changeOrigin stays false so Host is not rewritten.
+      '/api': {
+        target: process.env.MOCKINT_DEV_API ?? 'http://localhost:8000',
+        changeOrigin: false,
+        ws: true,
+        xfwd: true,
+      },
+    },
+  },
+
+  framework: {
+    config: { dark: 'auto' },
+    plugins: ['LocalStorage', 'Notify', 'Dialog'],
+  },
+
+  animations: [],
+}))

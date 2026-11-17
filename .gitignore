@@ -30,3 +30,6 @@ data/
 
 # LiveKit console mode recordings (voice data)
 console-recordings/
+
+.quasar/
+.playwright-mcp/

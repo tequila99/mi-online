@@ -1,6 +1,12 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { defineRouter } from '#q-app'
+import { createRouter, createWebHashHistory } from 'vue-router'
 
-export const router = createRouter({
-  history: createWebHistory(),
-  routes: [{ path: '/', name: 'home', component: () => import('@/features/home/HomePage.vue') }],
-})
+import { routes } from './routes'
+
+export default defineRouter(() =>
+  createRouter({
+    scrollBehavior: () => ({ left: 0, top: 0 }),
+    routes,
+    history: createWebHashHistory(),
+  }),
+)

@@ -40,6 +40,7 @@ class Services:
     # MVP has one owner (plan D6): every request acts as this user.
     user_id: UUID
     api_key: str = ""
+    allow_unauthenticated: bool = False
 
 
 def get_services(request: Request) -> Services:
@@ -56,12 +57,16 @@ async def require_owner(
 ) -> UUID:
     """MVP protection: the owner's API key in ``X-API-Key`` or ``Authorization: Bearer``.
 
-    An empty configured key disables the check (local development). Returns the user id.
+    Fails closed: with no configured key the API answers 503, unless the open mode was
+    enabled explicitly (``allow_unauthenticated``). Returns the user id.
     """
-    if services.api_key:
-        given = x_api_key or (authorization or "").removeprefix("Bearer ").strip()
-        if not hmac.compare_digest(given.encode(), services.api_key.encode()):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid or missing API key")
+    if not services.api_key:
+        if services.allow_unauthenticated:
+            return services.user_id
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="API key is not configured")
+    given = x_api_key or (authorization or "").removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(given.encode(), services.api_key.encode()):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid or missing API key")
     return services.user_id
 
 

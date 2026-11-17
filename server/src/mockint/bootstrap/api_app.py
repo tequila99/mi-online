@@ -64,6 +64,7 @@ def build_services(settings: Settings) -> Services:
         session_service=SessionService(sessions=sessions, cvs=cvs, events=events, tokens=tokens),
         user_id=settings.default_user_id,
         api_key=settings.api_key.get_secret_value(),
+        allow_unauthenticated=settings.allow_unauthenticated,
     )
 
 

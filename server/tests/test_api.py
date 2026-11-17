@@ -12,7 +12,9 @@ from mockint.config import Settings
 
 @pytest.fixture
 def client(tmp_path: Path) -> TestClient:
-    return TestClient(create_app(Settings(_env_file=None, blob_root=tmp_path)))
+    return TestClient(
+        create_app(Settings(_env_file=None, blob_root=tmp_path, allow_unauthenticated=True))
+    )
 
 
 def test_health(client: TestClient) -> None:
@@ -24,6 +26,13 @@ def test_health(client: TestClient) -> None:
 def test_requests_are_validated(client: TestClient) -> None:
     resp = client.post("/api/sessions", json={"config": {"scope": []}})
     assert resp.status_code == 422
+
+
+def test_api_fails_closed_without_a_key(tmp_path: Path) -> None:
+    client = TestClient(create_app(Settings(_env_file=None, blob_root=tmp_path)))
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/reports").status_code == 503
+    assert client.post("/api/sessions", json={}).status_code == 503
 
 
 def test_api_key_protects_everything_but_health(tmp_path: Path) -> None:

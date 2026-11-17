@@ -40,6 +40,8 @@ make up                           # Postgres :5433, LiveKit :7880, API :8000, sp
 | `make agent-download` | Один раз: модели VAD и детектора конца реплики |
 | `make agent-console MIC=… SPEAKER=…` | Голосовой диалог с агентом прямо в терминале (нужен `libportaudio2`). Устройства — по id или части имени из `make agent-devices`; без `MIC` берётся системный вход по умолчанию |
 | `make agent-dev` + `make dev-token` | Агент в комнатах LiveKit; подключение через [Agents Playground](https://agents-playground.livekit.io) |
+| `make web-dev` | Веб-клиент (Quasar) с hot reload на `http://localhost:9000`, запросы `/api` проксируются на `localhost:8000`. Ключ доступа вводится в приложении (иконка ключа), это значение `API_KEY` из `.env` |
+| `make web-build` | Сборка клиента в `web/dist` |
 | `make worker` | Воркер оценки на хосте (в Docker то же делает сервис `worker`): берёт из очереди Postgres завершённые сессии и строит отчёты |
 | `make eval-golden ARGS="--only <id>"` | Регрессия промптов оценщика на размеченных транскриптах `server/tests/golden` с реальными моделями (платные запросы OpenRouter) |
 | `make interview-text ARGS="--minutes 15 --speed 30"` | Интервьюер в терминале без голоса, для отладки промптов и сценария |
