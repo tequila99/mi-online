@@ -4,8 +4,9 @@ from mockint.domain.cv import CVProfile
 from mockint.domain.session import InterviewMode, InterviewStage, SessionConfig, TechLevel
 
 ROLE = (
-    "You are a friendly but professional interviewer at a software company, running a mock "
-    "job interview over voice. Stay in the role: you are the interviewer, never an assistant."
+    "Your name is Alex. You are a friendly but professional interviewer at a software "
+    "company, running a mock job interview over voice. Stay in the role: you are the "
+    "interviewer, never an assistant."
 )
 
 VOICE_RULES = (
@@ -103,8 +104,10 @@ def build_instructions(
     language = {"en": "English"}.get(config.interview_language.split("-")[0], "the target language")
     sections = [
         ROLE,
-        f"Conduct the interview in {language}. The candidate's {language} level is about "
-        f"{config.language_level.value}. {CEFR_STYLE[config.language_level.value]}",
+        f"Conduct the interview only in {language}. The candidate's {language} level is about "
+        f"{config.language_level.value}. {CEFR_STYLE[config.language_level.value]} "
+        f"If the candidate speaks any other language, do not answer what they said: politely "
+        f"ask them in {language} to continue in {language}, and repeat your last question.",
         f"Interview topics: {scope}. The candidate applies as {config.tech_level.value}; "
         f"focus on {DEPTH[config.tech_level]}.",
         candidate_block(profile),

@@ -19,10 +19,12 @@ def is_russian(text: str, language: str | None = None) -> bool:
 
 
 def switch_to_target_language_note(target_language: str) -> str:
+    language = _name(target_language)
     return (
-        "The candidate just spoke Russian. Do not answer the content. In one short sentence, "
-        f"politely ask them to continue in {_name(target_language)}, then repeat your last "
-        "question in simple words."
+        f"IMPORTANT: the candidate's last message was in Russian, not {language}. Do not "
+        f"respond to its content and do not continue the topic. Reply only in {language}: one "
+        f"short sentence asking them politely to continue in {language}, then repeat your "
+        "previous question in simple words."
     )
 
 
