@@ -32,6 +32,8 @@ make up                           # Postgres :5433, LiveKit :7880, API :8000, sp
 
 | Команда | Что делает |
 |---|---|
+| `make dev` | Всё для живой сессии одной командой: сервисы (`make up`), голосовой агент в фоне (лог `data/agent.log`) и веб-клиент на `http://localhost:9000`. Остановка: Ctrl+C, затем `make dev-stop` |
+| `make agent-start` / `make agent-stop` | Голосовой агент в фоне без остального; повторный запуск безопасен |
 | `make up` / `make down` | Поднять или остановить Postgres, LiveKit, API и speaches |
 | `make migrate` / `make migration MSG="…"` | Применить миграции Alembic (контейнер `api` делает это сам при старте) или сгенерировать новую по моделям `adapters/postgres/tables.py` |
 | `make contracts` | Выгрузить `contracts/openapi.json` и сгенерировать `web/src/api/schema.d.ts` |

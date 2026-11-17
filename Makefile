@@ -1,5 +1,5 @@
 .PHONY: up down logs migrate migration contracts contracts-check check check-server check-web \
-	agent-download agent-console agent-devices agent-dev dev-token latency interview-text worker eval-golden web-dev web-build
+	agent-download agent-console agent-devices agent-dev agent-start agent-stop dev dev-stop dev-token latency interview-text worker eval-golden web-dev web-build
 
 SERVER := cd server &&
 # Agent tooling runs from the repo root so .env and ./data are shared with docker compose.
@@ -73,6 +73,22 @@ agent-devices:
 # Agent worker joining LiveKit rooms; connect with `make dev-token` + Agents Playground.
 agent-dev:
 	$(AGENT) -m mockint.bootstrap.agent_worker dev
+
+# Agent in the background: pid in data/agent.pid, log in data/agent.log. Idempotent.
+agent-start:
+	@mkdir -p data
+	@if [ -f data/agent.pid ] && kill -0 $$(cat data/agent.pid) 2>/dev/null; then echo "agent: already running"; else \
+		setsid nohup $(AGENT) -m mockint.bootstrap.agent_worker dev >data/agent.log 2>&1 & echo $$! >data/agent.pid; \
+		echo "agent: started, log data/agent.log"; fi
+
+agent-stop:
+	-@if [ -f data/agent.pid ]; then kill -- -$$(cat data/agent.pid) 2>/dev/null && echo "agent: stopped"; rm -f data/agent.pid; fi
+
+# Everything for a live session in one command: services, voice agent, web client (Ctrl+C stops the web).
+dev: up agent-start
+	$(WEB) pnpm run dev
+
+dev-stop: agent-stop down
 
 dev-token:
 	@$(AGENT) server/scripts/dev_token.py --with-config
