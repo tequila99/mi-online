@@ -23,6 +23,8 @@ from mockint.domain.common import utc_now
 from mockint.domain.events import (
     AgentTurnEvent,
     AgentTurnPayload,
+    ConnectionEvent,
+    ConnectionPayload,
     ErrorEvent,
     ErrorPayload,
     MetricsEvent,
@@ -200,6 +202,10 @@ class SessionRecorder:
     def on_user_request(self, kind: Literal["repeat", "simplify"]) -> None:
         if not self._closed:
             self._emit(UserRequestEvent(**self._envelope(), payload=UserRequestPayload(kind=kind)))
+
+    def on_connection(self, state: Literal["disconnected", "reconnected"]) -> None:
+        if not self._closed:
+            self._emit(ConnectionEvent(**self._envelope(), payload=ConnectionPayload(state=state)))
 
     def on_error(self, component: str, code: str, message: str) -> None:
         if not self._closed:

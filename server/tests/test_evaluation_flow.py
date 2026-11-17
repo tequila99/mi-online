@@ -149,6 +149,16 @@ async def test_session_without_answers_fails_the_report(env: Env) -> None:
     assert env.llm.calls == []
 
 
+async def test_session_without_any_log_fails_the_report_without_retries(env: Env) -> None:
+    sid = await env.new_session(with_log=False)  # the agent died before logging anything
+    assert await env.service.run(USER, sid) is None
+    record = await env.reports.get(USER, sid)
+    assert record is not None
+    assert record.status is ReportStatus.FAILED
+    assert record.partial
+    assert env.llm.calls == []
+
+
 async def test_unknown_session_is_an_error(env: Env) -> None:
     with pytest.raises(LookupError):
         await env.service.run(USER, uuid.uuid4())

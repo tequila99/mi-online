@@ -13,7 +13,7 @@ import os
 import time
 from uuid import UUID
 
-from livekit.agents import AgentServer, JobContext, JobProcess, cli
+from livekit.agents import AgentServer, JobContext, JobProcess, cli, room_io
 from livekit.plugins import openai, silero
 
 # Imported at module level so `download-files` fetches the turn detector model.
@@ -27,6 +27,7 @@ from mockint.adapters.postgres.repositories import (
     PostgresCVRepository,
     PostgresSessionRepository,
 )
+from mockint.agent.connection import ConnectionWatcher
 from mockint.agent.interviewer_agent import InterviewerAgent
 from mockint.agent.recorder import SessionRecorder
 from mockint.agent.session import RecorderBinding, TurnSettings, build_session, finish
@@ -44,6 +45,8 @@ from mockint.config import Settings
 from mockint.domain.cv import CVProfile
 
 logger = logging.getLogger("mockint.agent")
+
+CANDIDATE_IDENTITY = "candidate"  # the identity the API puts into the LiveKit token
 
 
 def prewarm(proc: JobProcess, *, settings: Settings) -> None:
@@ -144,9 +147,38 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         agent.stop_timer()
 
     ctx.add_shutdown_callback(stop_timer)
+
+    async def end_after_grace() -> None:
+        """The candidate did not come back within the reconnect window (plan S7)."""
+        await binding.drain()
+        await recorder.close("disconnect")
+        session.shutdown()
+
+    async def welcome_back() -> None:
+        session.generate_reply(
+            instructions="The candidate lost the connection and is back. Welcome them back in "
+            "one short sentence and repeat your last question."
+        )
+
+    watcher = ConnectionWatcher(
+        identity=CANDIDATE_IDENTITY,
+        grace_s=settings.reconnect_window_s,
+        log=recorder,
+        on_expired=end_after_grace,
+        on_reconnected=welcome_back,
+    )
+    ctx.room.on("participant_disconnected", lambda p: watcher.participant_disconnected(p.identity))
+    ctx.room.on("participant_connected", lambda p: watcher.participant_connected(p.identity))
+
+    async def stop_watcher() -> None:
+        watcher.stop()
+
+    ctx.add_shutdown_callback(stop_watcher)
     await session.start(
         agent,
         room=ctx.room,
+        # A dropped candidate gets the reconnect window instead of ending the session at once.
+        room_options=room_io.RoomOptions(close_on_disconnect=False),
         record={"audio": True, "traces": False, "logs": False, "transcript": False},
     )
     agent.start_timer(session)

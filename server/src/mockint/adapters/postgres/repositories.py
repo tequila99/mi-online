@@ -106,6 +106,18 @@ class PostgresSessionRepository:
             )
             return [_session(r) for r in rows]
 
+    async def list_by_status(
+        self, status: SessionStatus, *, limit: int = 100
+    ) -> list[SessionRecord]:
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(t.SessionRow)
+                .where(t.SessionRow.status == status)
+                .order_by(t.SessionRow.created_at, t.SessionRow.id)
+                .limit(limit)
+            )
+            return [_session(r) for r in rows]
+
     async def set_status(
         self,
         user_id: UUID,

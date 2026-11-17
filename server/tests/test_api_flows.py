@@ -252,3 +252,11 @@ async def test_report_status_stream_ends_when_ready(env: Env) -> None:
     assert resp.headers["content-type"].startswith("text/event-stream")
     assert resp.text == f'event: status\ndata: {{"session_id": "{sid}", "status": "ready"}}\n\n'
     assert (await env.http.get(f"/api/reports/{uuid.uuid4()}/stream")).status_code == 404
+
+
+async def test_token_keeps_the_room_open_for_the_reconnect_window(env: Env) -> None:
+    created = await _create_session(env)
+    token = (await env.http.post(f"/api/sessions/{created['session_id']}/token")).json()["token"]
+    claims = lk.TokenVerifier("devkey", "s" * 40).verify(token)
+    assert claims.room_config is not None
+    assert claims.room_config.departure_timeout == 300 + 15

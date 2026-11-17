@@ -415,6 +415,56 @@ export interface components {
              */
             user_id: string;
         };
+        /**
+         * ConnectionEvent
+         * @description The candidate dropped out of the room or came back (plan S7).
+         */
+        ConnectionEvent: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Offset Ms
+             * @description Milliseconds since the session start
+             */
+            offset_ms: number;
+            payload: components["schemas"]["ConnectionPayload"];
+            /**
+             * Schema Version
+             * @default 1
+             */
+            schema_version: number;
+            /**
+             * Seq
+             * @description Monotonic within a session; the agent is the only writer
+             */
+            seq: number;
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "connection";
+        };
+        /** ConnectionPayload */
+        ConnectionPayload: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "disconnected" | "reconnected";
+        };
         /** CreateSessionRequest */
         CreateSessionRequest: {
             config: components["schemas"]["SessionConfig"];
@@ -1682,7 +1732,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": (components["schemas"]["SessionStartedEvent"] | components["schemas"]["StageChangedEvent"] | components["schemas"]["UserTurnEvent"] | components["schemas"]["AgentTurnEvent"] | components["schemas"]["UserRequestEvent"] | components["schemas"]["MetricsEvent"] | components["schemas"]["ErrorEvent"] | components["schemas"]["SessionEndedEvent"])[];
+                    "application/json": (components["schemas"]["SessionStartedEvent"] | components["schemas"]["StageChangedEvent"] | components["schemas"]["UserTurnEvent"] | components["schemas"]["AgentTurnEvent"] | components["schemas"]["UserRequestEvent"] | components["schemas"]["MetricsEvent"] | components["schemas"]["ErrorEvent"] | components["schemas"]["ConnectionEvent"] | components["schemas"]["SessionEndedEvent"])[];
                 };
             };
             /** @description Not Found */

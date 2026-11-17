@@ -97,6 +97,10 @@ class ErrorPayload(TolerantModel):
     message: str
 
 
+class ConnectionPayload(TolerantModel):
+    state: Literal["disconnected", "reconnected"]
+
+
 class SessionEndedPayload(TolerantModel):
     reason: Literal["timer", "user", "disconnect", "error"]
 
@@ -139,6 +143,13 @@ class ErrorEvent(_EventEnvelope):
     payload: ErrorPayload
 
 
+class ConnectionEvent(_EventEnvelope):
+    """The candidate dropped out of the room or came back (plan S7)."""
+
+    type: Literal["connection"] = "connection"
+    payload: ConnectionPayload
+
+
 class SessionEndedEvent(_EventEnvelope):
     type: Literal["session_ended"] = "session_ended"
     payload: SessionEndedPayload
@@ -159,6 +170,7 @@ SessionEvent = Annotated[
     | UserRequestEvent
     | MetricsEvent
     | ErrorEvent
+    | ConnectionEvent
     | SessionEndedEvent,
     Field(discriminator="type"),
 ]

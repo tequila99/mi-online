@@ -39,6 +39,8 @@ def build_services(settings: Settings) -> Services:
         api_secret=settings.livekit_api_secret.get_secret_value(),
         public_url=settings.livekit_public_url,
         ttl_s=settings.livekit_token_ttl_s,
+        # A little longer than the agent's own wait, so the agent ends the session first.
+        departure_timeout_s=int(settings.reconnect_window_s) + 15,
     )
     return Services(
         blob_store=blobs,

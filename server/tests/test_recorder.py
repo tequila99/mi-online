@@ -241,3 +241,16 @@ async def test_stage_change_and_user_request_are_logged(
         (InterviewStage.SMALL_TALK, InterviewStage.EXPERIENCE),
     ]
     assert next(e for e in events if isinstance(e, UserRequestEvent)).payload.kind == "repeat"
+
+
+async def test_connection_changes_are_logged(recorder: SessionRecorder, tmp_path: Path) -> None:
+    from mockint.domain.events import ConnectionEvent
+
+    await recorder.start()
+    recorder.on_connection("disconnected")
+    recorder.on_connection("reconnected")
+    await recorder.close("user")
+
+    events = await JsonlSessionEventLog(tmp_path / "sessions").read(SESSION)
+    states = [e.payload.state for e in events if isinstance(e, ConnectionEvent)]
+    assert states == ["disconnected", "reconnected"]

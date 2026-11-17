@@ -6,7 +6,7 @@ from uuid import UUID
 
 from mockint.application.evaluation.evaluator import EmptyTranscriptError, Evaluator
 from mockint.application.evaluation.progress import compute_progress
-from mockint.application.evaluation.transcript import build_transcript
+from mockint.application.evaluation.transcript import TranscriptError, build_transcript
 from mockint.domain.common import utc_now
 from mockint.domain.records import LevelHistoryRecord, ReportRecord, ReportStatus
 from mockint.domain.report import Report
@@ -79,7 +79,13 @@ class EvaluationService:
         await self._reports.get_or_create(user_id, session_id)
         await self._reports.set_status(user_id, session_id, ReportStatus.RUNNING)
 
-        transcript = build_transcript(await self._events.read(session_id))
+        try:
+            transcript = build_transcript(await self._events.read(session_id))
+        except TranscriptError:
+            # The agent died before it logged anything: there is nothing to retry or evaluate.
+            log.warning("session %s has no usable event log", session_id)
+            await self._reports.set_status(user_id, session_id, ReportStatus.FAILED, partial=True)
+            return None
         try:
             report = await self._evaluator.evaluate(transcript)
         except EmptyTranscriptError:

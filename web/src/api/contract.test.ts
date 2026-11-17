@@ -15,6 +15,7 @@ expectTypeOf<SessionEvent['type']>().toEqualTypeOf<
   | 'user_request'
   | 'metrics'
   | 'error'
+  | 'connection'
   | 'session_ended'
 >()
 expectTypeOf<Extract<SessionEvent, { type: 'user_turn' }>['payload']['text']>().toBeString()
@@ -32,6 +33,7 @@ function describeEvent(event: SessionEvent): string {
     case 'user_request':
     case 'metrics':
     case 'error':
+    case 'connection':
       return event.type
     default: {
       const exhaustive: never = event

@@ -328,6 +328,79 @@
         "title": "CVUploaded",
         "type": "object"
       },
+      "ConnectionEvent": {
+        "description": "The candidate dropped out of the room or came back (plan S7).",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "offset_ms": {
+            "description": "Milliseconds since the session start",
+            "minimum": 0.0,
+            "title": "Offset Ms",
+            "type": "integer"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/ConnectionPayload"
+          },
+          "schema_version": {
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "seq": {
+            "description": "Monotonic within a session; the agent is the only writer",
+            "minimum": 0.0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "ts": {
+            "format": "date-time",
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "connection",
+            "default": "connection",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "session_id",
+          "seq",
+          "ts",
+          "offset_ms",
+          "payload"
+        ],
+        "title": "ConnectionEvent",
+        "type": "object"
+      },
+      "ConnectionPayload": {
+        "properties": {
+          "state": {
+            "enum": [
+              "disconnected",
+              "reconnected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ConnectionPayload",
+        "type": "object"
+      },
       "CreateSessionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2873,6 +2946,7 @@
                     "discriminator": {
                       "mapping": {
                         "agent_turn": "#/components/schemas/AgentTurnEvent",
+                        "connection": "#/components/schemas/ConnectionEvent",
                         "error": "#/components/schemas/ErrorEvent",
                         "metrics": "#/components/schemas/MetricsEvent",
                         "session_ended": "#/components/schemas/SessionEndedEvent",
@@ -2904,6 +2978,9 @@
                       },
                       {
                         "$ref": "#/components/schemas/ErrorEvent"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ConnectionEvent"
                       },
                       {
                         "$ref": "#/components/schemas/SessionEndedEvent"

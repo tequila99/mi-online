@@ -49,6 +49,12 @@ class SessionRepository(Protocol):
         """Newest first."""
         ...
 
+    async def list_by_status(
+        self, status: SessionStatus, *, limit: int = 100
+    ) -> list[SessionRecord]:
+        """Sessions of *all* users in a status, oldest first. For system jobs only (the reaper)."""
+        ...
+
     async def set_status(
         self,
         user_id: UUID,
