@@ -7,7 +7,9 @@ Run from the repository root so `.env` and `./data` are shared with docker compo
     uv run --project server --extra agent -m mockint.bootstrap.agent_worker download-files
 """
 
+import asyncio
 import functools
+import json
 import logging
 import os
 import time
@@ -30,7 +32,7 @@ from mockint.adapters.postgres.repositories import (
 )
 from mockint.agent.connection import ConnectionWatcher
 from mockint.agent.controls import ControlError, SessionControls
-from mockint.agent.interviewer_agent import InterviewerAgent
+from mockint.agent.interviewer_agent import HintState, InterviewerAgent
 from mockint.agent.recorder import EndReason, SessionRecorder
 from mockint.agent.session import RecorderBinding, TurnSettings, build_session, finish
 from mockint.application.director import InterviewDirector
@@ -45,6 +47,7 @@ from mockint.bootstrap.voice import (
 )
 from mockint.config import Settings
 from mockint.domain.cv import CVProfile
+from mockint.domain.session import InterviewMode
 
 logger = logging.getLogger("mockint.agent")
 
@@ -82,20 +85,23 @@ def register_controls(participant: rtc.LocalParticipant, controls: SessionContro
     participant.register_rpc_method("end", end)
 
 
-async def load_cv_profile(session_id: UUID, settings: Settings) -> CVProfile | None:
-    """The candidate's CV profile for this session, or ``None`` (ad-hoc dev room, no CV, no DB)."""
+async def load_candidate(session_id: UUID, settings: Settings) -> tuple[UUID, CVProfile | None]:
+    """Resolve the session owner and optional CV profile, with a fallback for dev rooms."""
     engine = create_engine(settings.database_url)
+    user_id = settings.default_user_id
     try:
         db = create_session_factory(engine)
-        user_id = settings.default_user_id
-        record = await PostgresSessionRepository(db).get(user_id, session_id)
-        if record is None or record.cv_id is None:
-            return None
+        record = await PostgresSessionRepository(db).get_for_agent(session_id)
+        if record is None:
+            return user_id, None
+        user_id = record.user_id
+        if record.cv_id is None:
+            return user_id, None
         cv = await PostgresCVRepository(db).get(user_id, record.cv_id)
-        return CVProfile.model_validate(cv.profile) if cv and cv.profile else None
+        return user_id, CVProfile.model_validate(cv.profile) if cv and cv.profile else None
     except Exception:
         logger.warning("could not load the CV profile for %s", session_id, exc_info=True)
-        return None
+        return user_id, None
     finally:
         await engine.dispose()
 
@@ -104,12 +110,14 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     await ctx.connect()
     session_id = session_id_from_room(ctx.room.name)
     config = config_from_metadata(ctx.room.metadata, fallback_json=settings.dev_session_config)
-    profile = profile_for(config.interview_language, settings)
+    profile = profile_for(config.interview_language, settings, config.interviewer_voice)
+    practice = config.mode is InterviewMode.LEARNING
     sessions_root = settings.blob_root / "sessions"
 
+    user_id, cv_profile = await load_candidate(session_id, settings)
     recorder = SessionRecorder(
         session_id=session_id,
-        user_id=settings.default_user_id,
+        user_id=user_id,
         config=config,
         log=JsonlSessionEventLog(sessions_root),
         blobs=LocalBlobStore(settings.blob_root),
@@ -137,7 +145,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         turns=TurnSettings(
             endpointing_min_s=settings.endpointing_min_s,
             endpointing_max_s=settings.endpointing_max_s,
-            preemptive_generation=settings.preemptive_generation,
+            preemptive_generation=settings.preemptive_generation and not practice,
         ),
     )
 
@@ -152,19 +160,66 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
             recordings_dir=sessions_root,
         )
         await client.aclose()
-        await finalize_session(session_id, recorder.end_reason, settings)
+        await finalize_session(session_id, user_id, recorder.end_reason, settings)
 
     ctx.add_shutdown_callback(on_shutdown)
     logger.info("session %s started (room %s)", session_id, ctx.room.name)
     director = InterviewDirector(
         config,
         clock=time.monotonic,
-        profile=await load_cv_profile(session_id, settings),
+        profile=cv_profile,
         questions=NullQuestionSource(),
     )
     recorder.on_stage_changed(director.start())
+    hint_updates: asyncio.Queue[tuple[HintState, str | None]] = asyncio.Queue()
+
+    async def deliver_hints() -> None:
+        while True:
+            state, answer = await hint_updates.get()
+            try:
+                await ctx.room.local_participant.publish_data(
+                    json.dumps({"state": state, "answer": answer}, ensure_ascii=False),
+                    destination_identities=[CANDIDATE_IDENTITY],
+                    topic="mockint.hint",
+                )
+                logger.info(
+                    "hint delivered: session=%s state=%s answer_chars=%d",
+                    session_id,
+                    state,
+                    len(answer or ""),
+                )
+            except Exception:
+                logger.warning("could not deliver hint for %s", session_id, exc_info=True)
+
+    if practice:
+        hint_sender = asyncio.create_task(deliver_hints(), name="live-interview-hints")
+
+        async def close_hints() -> None:
+            hint_sender.cancel()
+            await asyncio.gather(hint_sender, return_exceptions=True)
+
+        ctx.add_shutdown_callback(close_hints)
+
+    def on_hint(state: HintState, answer: str | None) -> None:
+        hint_updates.put_nowait((state, answer))
+
+    async def notify_timer_end() -> None:
+        try:
+            async with asyncio.timeout(2):
+                await ctx.room.local_participant.publish_data(
+                    "timer", destination_identities=[CANDIDATE_IDENTITY], topic="mockint.ended"
+                )
+            logger.info("timer completion delivered: session=%s", session_id)
+        except Exception:
+            logger.warning("could not notify candidate of timer for %s", session_id, exc_info=True)
+
     agent = InterviewerAgent(
-        director, recorder, instructions=await director.instructions(), drain=binding.drain
+        director,
+        recorder,
+        instructions=await director.instructions(),
+        drain=binding.drain,
+        on_hint=on_hint if practice else None,
+        on_timer_end=notify_timer_end,
     )
 
     async def stop_timer() -> None:
@@ -213,6 +268,10 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         watcher.stop()
 
     ctx.add_shutdown_callback(stop_watcher)
+    # The interview is over (timer, candidate, reconnect window): end the job too, so the
+    # shutdown hook closes the session row and queues the report without waiting for the room
+    # to empty.
+    session.on("close", lambda _event: ctx.shutdown(reason="session closed"))
     await session.start(
         agent,
         room=ctx.room,
@@ -221,7 +280,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         record={"audio": True, "traces": False, "logs": False, "transcript": False},
     )
     agent.start_timer(session)
-    await mark_started(session_id, settings)
+    await mark_started(session_id, user_id, settings)
     session.generate_reply()
 
 

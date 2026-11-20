@@ -1,0 +1,35 @@
+from typing import Protocol
+from uuid import UUID
+
+ACCESS_TTL = 15 * 60
+REFRESH_TTL = 30 * 24 * 60 * 60
+
+
+class AuthRejected(Exception):
+    pass
+
+
+class EmailUnconfirmed(Exception):
+    pass
+
+
+class UnknownEmail(Exception):
+    pass
+
+
+class AuthUnavailable(Exception):
+    pass
+
+
+class AuthService(Protocol):
+    origin: str
+    secure_cookies: bool
+
+    async def register(self, email: str, password: str) -> None: ...
+    async def confirm(self, token: str) -> None: ...
+    async def request_reset(self, email: str) -> None: ...
+    async def reset_password(self, token: str, password: str) -> None: ...
+    async def login(self, email: str, password: str) -> tuple[str, str]: ...
+    async def refresh(self, token: str) -> tuple[str, str]: ...
+    async def logout(self, token: str) -> None: ...
+    async def authenticate(self, token: str) -> UUID: ...

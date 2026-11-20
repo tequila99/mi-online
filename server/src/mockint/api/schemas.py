@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 
 from mockint.domain.common import CEFRLevel, StrictModel
 from mockint.domain.cv import CVProfile
@@ -42,16 +42,37 @@ class SessionSummary(StrictModel):
     ended_at: AwareDatetime | None
 
 
+class InterviewHistoryItem(SessionSummary):
+    assessed_cefr: CEFRLevel | None = None
+    rating: float | None = Field(default=None, ge=0, le=5)
+    report_status: Literal["pending", "running", "ready", "failed"] | None = None
+
+
+class InterviewHistoryPage(StrictModel):
+    items: list[InterviewHistoryItem]
+    next_cursor: UUID | None = None
+
+
+class InterviewHint(StrictModel):
+    question_seq: int
+    answer: str
+
+
 class LiveKitToken(StrictModel):
     url: str
     room: str
     token: str
 
 
-class CVUploaded(StrictModel):
+class CVSummary(StrictModel):
     cv_id: UUID
-    user_id: UUID
     filename: str
+    title: str
+
+
+class CVUploaded(CVSummary):
+    user_id: UUID
+    tags: list[str]
     created_at: AwareDatetime
     profile: CVProfile | None = None  # null: not parsed (LLM failed); retry via /cv/{id}/parse
 

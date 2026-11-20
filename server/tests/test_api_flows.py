@@ -17,12 +17,19 @@ from mockint.adapters.pypdf_text import PypdfTextExtractor
 from mockint.api.app import build_app
 from mockint.api.deps import Services
 from mockint.application.cv import CVService
+from mockint.application.interview_assistant import InterviewAssistant, SuggestedAnswer
+from mockint.application.interviewer import build_instructions
+from mockint.application.sessions import SessionService
 from mockint.bootstrap.api_app import build_services
+from mockint.bootstrap.livekit_tokens import LiveKitTokenIssuer
+from mockint.bootstrap.session_lifecycle import finalize_session, mark_started
 from mockint.config import Settings
+from mockint.domain.common import utc_now
 from mockint.domain.cv import CVProfile
+from mockint.domain.events import AgentTurnEvent, AgentTurnPayload, UserTurnEvent, UserTurnPayload
 from mockint.domain.llm import ChatMessage
-from mockint.domain.records import ReportStatus
-from mockint.domain.session import SessionConfig
+from mockint.domain.records import ReportStatus, SessionStatus
+from mockint.domain.session import FictionalRole, SessionConfig
 from tests.test_cv_service import make_pdf
 from tests.test_report import _report
 
@@ -112,6 +119,183 @@ async def test_session_create_get_list(env: Env) -> None:
     assert (await env.http.get(f"/api/sessions/{uuid.uuid4()}")).status_code == 404
 
 
+async def test_interview_history_search_pagination_and_latest_rating(env: Env) -> None:
+    old = await _create_session(env)
+    later_response = await env.http.post(
+        "/api/sessions", json={"config": {**CONFIG, "scope": ["Python", "Docker"]}}
+    )
+    assert later_response.status_code == 201
+    later = later_response.json()
+    await _create_session(env)
+    user_id = uuid.UUID(old["user_id"])
+    sessions = env.services.sessions
+    for item in (old, later):
+        session_id = uuid.UUID(item["session_id"])
+        await sessions.set_status(user_id, session_id, SessionStatus.ACTIVE)
+        await sessions.set_status(user_id, session_id, SessionStatus.COMPLETED)
+
+    session_id = uuid.UUID(later["session_id"])
+    reports = env.services.reports
+    await reports.get_or_create(user_id, session_id)
+    body = _report()
+    for axis in ("grammar", "vocabulary", "appropriateness", "fluency"):
+        body["language"][axis]["score"] = 6
+    body["language"]["cefr"] = "C2"
+    body["technical"] = [{"topic": "Python", "score": 8, "comment": "OK"}]
+    await reports.add_version(user_id, session_id, prompt_version="p1", model="m", body=body)
+    await reports.set_status(user_id, session_id, ReportStatus.READY)
+
+    url = "/api/sessions/history"
+    first = await env.http.get(url, params={"limit": 1})
+    assert first.status_code == 200, first.text
+    page = first.json()
+    assert page["items"][0]["session_id"] == later["session_id"]
+    assert page["items"][0]["rating"] == 3.5
+    assert page["items"][0]["assessed_cefr"] == "C2"
+    assert page["next_cursor"] == later["session_id"]
+
+    second = await env.http.get(url, params={"limit": 1, "before": page["next_cursor"]})
+    assert second.status_code == 200, second.text
+    assert [item["session_id"] for item in second.json()["items"]] == [old["session_id"]]
+    assert second.json()["items"][0]["rating"] is None
+    assert second.json()["next_cursor"] is None
+    filtered = await env.http.get(url, params={"q": "pYtHOn C2 senior"})
+    assert [item["session_id"] for item in filtered.json()["items"]] == [later["session_id"]]
+    assert (await env.http.get(url, params={"q": "%"})).json()["items"] == []
+
+    other_user = uuid.uuid4()
+    await env.services.users.ensure(other_user)
+    assert await sessions.list_history(other_user, limit=1, before=None, search="") == []
+
+
+class FakeInterviewLLM(FakeLLM):
+    def __init__(self) -> None:
+        super().__init__()
+        self.hint_calls = 0
+
+    async def complete(  # type: ignore[no-untyped-def]
+        self, messages: Sequence[ChatMessage], *, model: str, response_schema: Any = None
+    ):
+        if response_schema is FictionalRole:
+            return FictionalRole(position="Platform Engineer", company="Cobalt Dune")
+        assert response_schema is SuggestedAnswer
+        assert "How would you add an index?" in messages[-1].content
+        assert "Cobalt Dune" in messages[-1].content
+        self.hint_calls += 1
+        return SuggestedAnswer(answer="I would start by inspecting the query plan.")
+
+
+async def test_named_practice_session_and_private_hint(env: Env) -> None:
+    llm = FakeInterviewLLM()
+    tokens = LiveKitTokenIssuer(
+        api_key="devkey", api_secret="s" * 40, public_url="ws://localhost:7880"
+    )
+    service = SessionService(
+        sessions=env.services.sessions,
+        cvs=env.services.cvs,
+        events=env.services.events,
+        tokens=tokens,
+        assistant=InterviewAssistant(llm, "test"),
+    )
+    app = build_app(dataclasses.replace(env.services, session_service=service), version="test")
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        practice = {**CONFIG, "duration_min": 5, "mode": "learning"}
+        created = await client.post("/api/sessions", json={"config": practice})
+        assert created.status_code == 201
+        saved = created.json()
+        assert saved["config"]["title"] == "Cobalt Dune · Platform Engineer"
+        session_id = uuid.UUID(saved["session_id"])
+        path = f"/api/sessions/{session_id}"
+        frozen = (await client.get(path)).json()["config"]
+        assert frozen == saved["config"]
+        assert "Cobalt Dune" in build_instructions(SessionConfig.model_validate(frozen))
+        assert (await client.post(path + "/hint")).status_code == 409
+
+        user_id = env.services.user_id
+        await env.services.sessions.set_status(user_id, session_id, SessionStatus.ACTIVE)
+        assert (await client.post(path + "/hint")).status_code == 409
+        await env.services.events.append(
+            AgentTurnEvent(
+                id=uuid.uuid4(),
+                session_id=session_id,
+                seq=0,
+                ts=utc_now(),
+                offset_ms=0,
+                payload=AgentTurnPayload(text="How would you add an index?"),
+            )
+        )
+        first = await client.post(path + "/hint")
+        assert first.status_code == 200
+        assert first.json() == {
+            "question_seq": 0,
+            "answer": "I would start by inspecting the query plan.",
+        }
+        assert (await client.post(path + "/hint")).json() == first.json()
+        assert llm.hint_calls == 1
+        assert len(await env.services.events.read(session_id)) == 1
+
+        outsider = dataclasses.replace(env.services, session_service=service, user_id=uuid.uuid4())
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=build_app(outsider, version="test")),
+            base_url="http://test",
+        ) as other:
+            assert (await other.post(path + "/hint")).status_code == 404
+
+        await env.services.events.append(
+            UserTurnEvent(
+                id=uuid.uuid4(),
+                session_id=session_id,
+                seq=1,
+                ts=utc_now(),
+                offset_ms=1000,
+                payload=UserTurnPayload(
+                    text="I would check the query plan.",
+                    language="en",
+                    started_ms=0,
+                    ended_ms=1000,
+                ),
+            )
+        )
+        assert (await client.post(path + "/hint")).status_code == 409
+        manual = await client.post(
+            "/api/sessions", json={"config": {**CONFIG, "title": " Custom ", "duration_min": 40}}
+        )
+        assert manual.status_code == 201
+        assert manual.json()["config"]["title"] == "Custom"
+        assert (
+            await client.post(f"/api/sessions/{manual.json()['session_id']}/hint")
+        ).status_code == 403
+        assert (
+            await client.post("/api/sessions", json={"config": {**practice, "duration_min": 7}})
+        ).status_code == 422
+
+
+async def test_voice_lifecycle_uses_the_account_owner(env: Env, migrated_url: str) -> None:
+    owner = uuid.uuid4()
+    await env.services.users.ensure(owner)
+    assert owner != env.services.user_id
+    config = SessionConfig.model_validate(CONFIG)
+    session = await env.services.sessions.create(owner, config.snapshot())
+    settings = Settings(_env_file=None, database_url=migrated_url)
+
+    await mark_started(session.id, owner, settings)
+    active = await env.services.sessions.get(owner, session.id)
+    assert active is not None
+    assert active.status is SessionStatus.ACTIVE
+    assert active.started_at is not None
+
+    await finalize_session(session.id, owner, "user", settings)
+    finished = await env.services.sessions.get(owner, session.id)
+    assert finished is not None
+    assert finished.status is SessionStatus.COMPLETED
+    assert finished.end_reason == "user"
+    report = await env.services.reports.get(owner, session.id)
+    assert report is not None
+    assert report.status is ReportStatus.PENDING
+
+
 async def test_session_with_unknown_cv_is_404(env: Env) -> None:
     resp = await env.http.post("/api/sessions", json={"config": CONFIG, "cv_id": str(uuid.uuid4())})
     assert resp.status_code == 404
@@ -168,6 +352,58 @@ async def test_cv_upload_parses_profile_and_binds_to_session(env: Env) -> None:
 
     assert (await env.http.get(f"/api/cv/{cv['cv_id']}")).json()["profile"]["stack"] == ["python"]
     assert (await _create_session(env, cv_id=cv["cv_id"]))["session_id"]
+
+
+async def test_cv_library_preserves_original_and_ai_profile(env: Env) -> None:
+    pdf = make_pdf("Python developer")
+    uploaded = await env.http.post(
+        "/api/cv", files={"file": ("Резюме.pdf", pdf)}, data={"title": " Backend "}
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    cv = uploaded.json()
+    assert cv["title"] == "Backend"
+    assert cv["tags"] == ["python"]
+    path = f"/api/cv/{cv['cv_id']}"
+    assert (await env.http.get("/api/cv")).json()[0]["title"] == "Backend"
+
+    renamed = await env.http.patch(path + "/title", json={"title": " Fullstack "})
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "Fullstack"
+    assert renamed.json()["filename"] == cv["filename"]
+    assert (await env.http.get("/api/cv")).json()[0]["title"] == "Fullstack"
+    assert (await env.http.patch(path + "/title", json={"title": "   "})).status_code == 422
+
+    edited = await env.http.patch(path + "/tags", json={"tags": [" Go ", "go"]})
+    assert edited.json()["tags"] == ["Go"]
+    assert edited.json()["profile"] == cv["profile"]
+    assert (await env.http.patch(path + "/tags", json={"tags": []})).status_code == 200
+    assert (await env.http.post(path + "/parse")).json()["tags"] == []
+
+    downloaded = await env.http.get(path + "/file")
+    assert downloaded.content == pdf
+    assert downloaded.headers["content-type"] == "application/pdf"
+    assert "filename*=UTF-8''%D0" in downloaded.headers["content-disposition"]
+
+    session = await _create_session(env, cv_id=cv["cv_id"])
+    owner = uuid.UUID(cv["user_id"])
+    owner_record = await env.services.cvs.get(owner, uuid.UUID(cv["cv_id"]))
+    assert owner_record is not None
+    outsider = dataclasses.replace(env.services, user_id=uuid.uuid4())
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=build_app(outsider, version="test")),
+        base_url="http://test",
+    ) as other:
+        assert (await other.get(path + "/file")).status_code == 404
+        assert (await other.patch(path + "/tags", json={"tags": ["x"]})).status_code == 404
+        assert (await other.patch(path + "/title", json={"title": "Other"})).status_code == 404
+        assert (await other.delete(path)).status_code == 404
+
+    assert (await env.http.delete(path)).status_code == 204
+    assert (await env.http.get(path)).status_code == 404
+    assert not await env.services.blob_store.exists(owner_record.blob_key)
+    stored = await env.services.sessions.get(owner, uuid.UUID(session["session_id"]))
+    assert stored is not None
+    assert stored.cv_id is None
 
 
 async def test_cv_profile_can_be_corrected_by_hand(env: Env) -> None:

@@ -65,7 +65,7 @@ class AnswerReview(StrictModel):
     turn_seq: int = Field(ge=0, description="seq of the user_turn event")
     text: str = Field(description="Snapshot of the evaluated verbatim text")
     issues: list[Issue] = Field(default_factory=list)
-    better_phrasing: str | None = Field(default=None, description="'In your place I would say...'")
+    better_phrasing: str | None = Field(default=None, description="Suggested replacement wording")
     missed_points: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")

@@ -7,22 +7,23 @@ are added to the turn context, and a timer ends the interview when time is up.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, Literal
 
-from livekit.agents import Agent, AgentSession, llm
+from livekit.agents import Agent, AgentSession, FlushSentinel, ModelSettings, llm
 
 # Not public API, but it is exactly what Agent.update_instructions applies to its own context.
 from livekit.agents.voice.generation import update_instructions as update_ctx_instructions
 
 from mockint.agent.recorder import SessionRecorder
+from mockint.agent.reply_stream import HINT_INSTRUCTIONS, ReplyStream
 from mockint.application.director import InterviewDirector
 from mockint.application.scenario import StageChange
 
 logger = logging.getLogger(__name__)
 
 TICK_S = 5.0
-FAREWELL_TIMEOUT_S = 30.0
+HintState = Literal["pending", "ready", "empty", "unavailable"]
 
 
 class InterviewerAgent(Agent):
@@ -33,12 +34,64 @@ class InterviewerAgent(Agent):
         *,
         instructions: str,
         drain: Callable[[], Awaitable[None]],
+        on_hint: Callable[[HintState, str | None], None] | None = None,
+        on_timer_end: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         super().__init__(instructions=instructions)
         self._director = director
         self._recorder = recorder
         self._drain = drain
+        self._on_hint = on_hint
+        self._on_timer_end = on_timer_end
+        self._hint_generation = 0
         self._timer: asyncio.Task[None] | None = None
+
+    async def llm_node(
+        self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings
+    ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
+        if (send := self._on_hint) is None:
+            async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+                yield chunk
+            return
+
+        context = chat_ctx.copy()
+        update_ctx_instructions(
+            context, instructions=f"{self.instructions}\n\n{HINT_INSTRUCTIONS}", add_if_missing=True
+        )
+        reply = ReplyStream()
+        self._hint_generation += 1
+        generation = self._hint_generation
+        send("pending", None)
+        try:
+            async for chunk in Agent.default.llm_node(self, context, tools, model_settings):
+                if isinstance(chunk, str):
+                    spoken = reply.push(chunk)
+                    if spoken:
+                        yield spoken
+                elif isinstance(chunk, llm.ChatChunk) and chunk.delta and chunk.delta.content:
+                    spoken = reply.push(chunk.delta.content)
+                    if spoken or chunk.delta.tool_calls or chunk.usage:
+                        yield chunk.model_copy(
+                            update={
+                                "delta": chunk.delta.model_copy(update={"content": spoken or None})
+                            }
+                        )
+                else:
+                    yield chunk
+        except asyncio.CancelledError:
+            if generation == self._hint_generation:
+                send("empty", None)
+            raise
+        except Exception:
+            if generation == self._hint_generation:
+                send("unavailable", None)
+            raise
+        if generation == self._hint_generation:
+            answer = reply.answer()
+            if not reply.separated:
+                send("unavailable", None)
+            else:
+                send("ready" if answer else "empty", answer or None)
 
     async def _apply(self, change: StageChange) -> None:
         self._recorder.on_stage_changed(change)
@@ -66,21 +119,13 @@ class InterviewerAgent(Agent):
 
     async def _run_timer(self, session: AgentSession[Any]) -> None:
         while not self._director.is_over:
-            await asyncio.sleep(TICK_S)
+            await asyncio.sleep(min(TICK_S, self._director.remaining_s))
             if (change := self._director.tick()) is not None:
                 await self._apply(change)
-        await self._farewell(session)
-
-    async def _farewell(self, session: AgentSession[Any]) -> None:
-        """Time is up: let the interviewer say goodbye, then close the session."""
         try:
-            handle = session.generate_reply(
-                instructions="Time is up. Thank the candidate, say goodbye and end the interview.",
-                allow_interruptions=False,
-            )
-            await asyncio.wait_for(handle.wait_for_playout(), FAREWELL_TIMEOUT_S)
-        except Exception:
-            logger.exception("farewell failed")
-        await self._drain()
-        await self._recorder.close("timer")
-        session.shutdown()
+            await self._drain()
+            await self._recorder.close("timer")
+            if self._on_timer_end is not None:
+                await self._on_timer_end()
+        finally:
+            session.shutdown()

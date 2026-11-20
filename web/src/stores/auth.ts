@@ -1,29 +1,29 @@
-import { LocalStorage } from 'quasar'
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
-const STORAGE_KEY = 'mockint.apiKey'
+import { i18n } from '@/i18n'
+import { authRequest, refreshSession, revokeSession } from '@/api/auth'
 
-/** The owner's API key (MVP protection, plan S3), kept in the browser's local storage. */
 export const useAuthStore = defineStore('auth', () => {
-  const apiKey = ref<string>(LocalStorage.getItem<string>(STORAGE_KEY) ?? '')
-  const rejected = ref(false)
+  const authenticated = ref(false)
 
-  const hasKey = computed(() => apiKey.value.length > 0)
-
-  function setKey(key: string): void {
-    apiKey.value = key.trim()
-    rejected.value = false
-    if (apiKey.value) {
-      LocalStorage.set(STORAGE_KEY, apiKey.value)
-    } else {
-      LocalStorage.remove(STORAGE_KEY)
+  async function restore(): Promise<boolean> {
+    if (!authenticated.value) {
+      try {
+        const response = await authRequest('session')
+        authenticated.value = response.ok || (response.status === 401 && (await refreshSession()).ok)
+      } catch {
+        authenticated.value = false
+      }
     }
+    return authenticated.value
   }
 
-  function markRejected(): void {
-    rejected.value = true
+  async function logout(): Promise<void> {
+    const response = await revokeSession()
+    if (!response.ok) throw new Error(i18n.global.t('auth.logoutFailed'))
+    authenticated.value = false
   }
 
-  return { apiKey, rejected, hasKey, setKey, markRejected }
+  return { authenticated, restore, logout }
 })

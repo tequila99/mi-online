@@ -17,10 +17,14 @@ class Settings(BaseSettings):
 
     openrouter_api_key: SecretStr = SecretStr("")
 
-    # Owner key for the API (plan S3). Without it every protected endpoint answers 503,
-    # unless ALLOW_UNAUTHENTICATED=true opts into an open API (throwaway local runs only).
+    # Legacy owner key for API integrations. Open mode is available without JWT for local runs.
     api_key: SecretStr = SecretStr("")
     allow_unauthenticated: bool = False
+    auth_jwt_secret: SecretStr = SecretStr("")
+    app_url: str = "http://localhost:9000"
+    notisend_api_key: SecretStr = SecretStr("")
+    from_email: str = ""
+
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     cv_parser_model: str = "google/gemini-2.5-flash-lite"
     cv_max_bytes: int = 5 * 1024 * 1024

@@ -1,7 +1,7 @@
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from mockint.domain.common import CEFRLevel, LanguageTag, StrictModel, TolerantModel
 
@@ -23,7 +23,24 @@ class TechLevel(StrEnum):
 
 class InterviewMode(StrEnum):
     REALISM = "realism"
-    LEARNING = "learning"  # after MVP
+    LEARNING = "learning"
+
+
+class InterviewerVoice(StrEnum):
+    AMERICAN_FEMALE = "american_female"
+    AMERICAN_MALE = "american_male"
+    BRITISH_FEMALE = "british_female"
+    BRITISH_MALE = "british_male"
+
+
+InterviewTitle = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
+]
+
+
+class FictionalRole(StrictModel):
+    position: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=75)]
+    company: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=75)]
 
 
 class SessionConfig(StrictModel):
@@ -35,8 +52,11 @@ class SessionConfig(StrictModel):
     )
     tech_level: TechLevel
     language_level: CEFRLevel
-    duration_min: Literal[15, 30, 45]
+    duration_min: int = Field(ge=5, le=45, multiple_of=5)
+    title: InterviewTitle | None = None
+    scenario: FictionalRole | None = None
     mode: InterviewMode = InterviewMode.REALISM
+    interviewer_voice: InterviewerVoice | None = None
 
     def snapshot(self) -> "SessionConfigSnapshot":
         return SessionConfigSnapshot.model_validate(self.model_dump(mode="json"))
@@ -55,3 +75,6 @@ class SessionConfigSnapshot(TolerantModel):
     language_level: str
     duration_min: int
     mode: str
+    interviewer_voice: str | None = None
+    title: str | None = None
+    scenario: FictionalRole | None = None

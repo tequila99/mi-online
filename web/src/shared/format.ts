@@ -1,12 +1,7 @@
-const dateTime = new Intl.DateTimeFormat('ru', {
-  day: 'numeric',
-  month: 'long',
-  hour: '2-digit',
-  minute: '2-digit',
-})
+import { i18n } from '@/i18n'
 
 export function formatDateTime(iso: string): string {
-  return dateTime.format(new Date(iso))
+  return i18n.global.d(new Date(iso), 'dateTime')
 }
 
 /** 125 -> "2:05" */
@@ -15,9 +10,8 @@ export function formatClock(totalSeconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-export const REPORT_STATUS_LABELS: Record<string, string> = {
-  pending: 'В очереди',
-  running: 'Оценивается',
-  ready: 'Готов',
-  failed: 'Не удалось',
+export function reportStatusLabel(status: string): string {
+  const { t, te } = i18n.global
+  const key = `reports.${status}`
+  return te(key) ? t(key) : status
 }

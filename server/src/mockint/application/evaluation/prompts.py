@@ -2,7 +2,7 @@
 
 from mockint.application.evaluation.transcript import InterviewTranscript
 
-LANGUAGE_PROMPT_VERSION = "lang-v1"
+LANGUAGE_PROMPT_VERSION = "lang-v2"
 TECHNICAL_PROMPT_VERSION = "tech-v2"
 
 LANGUAGE_SYSTEM = """\
@@ -20,8 +20,8 @@ score 0..10 each with a one-sentence comment.
 character for character, from that answer. Pick the shortest phrase that contains the mistake. \
 Categories: grammar, vocabulary, appropriateness, fluency, terminology. Never use pronunciation: \
 you only see text.
-- better_phrasing: how you would say the whole answer instead, in a soft form that starts with \
-"In your place I would say:". Omit it when the answer is already good.
+- better_phrasing: the whole answer as the candidate would say it. Return only the replacement \
+wording, without an introduction. Omit it when the answer is already good.
 Be specific and fair; do not invent issues to fill the list. Return JSON only."""
 
 TECHNICAL_SYSTEM = """\

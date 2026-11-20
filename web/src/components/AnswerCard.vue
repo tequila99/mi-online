@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { mdiLightbulbOutline } from '@mdi/js'
+import { mdiLightbulbOutline, mdiPause, mdiPlay } from '@mdi/js'
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 import HighlightedText from '@/components/HighlightedText.vue'
 import { categoryLabel } from '@/features/report/highlight'
 import type { Schemas } from '@/api/client'
 
-const props = defineProps<{ answer: Schemas['AnswerReview']; index: number }>()
+const { t } = useI18n()
+
+const props = defineProps<{ answer: Schemas['AnswerReview']; index: number; playing?: boolean; loading?: boolean }>()
+const emit = defineEmits<{ playback: [] }>()
 
 const issues = computed(() => props.answer.issues ?? [])
 const missedPoints = computed(() => props.answer.missed_points ?? [])
+
+const wording = computed(() => (props.answer.better_phrasing ?? '')
+  .trim()
+  .replace(/^in your place,?\s+i would say\s*[:：]\s*/i, ''))
 
 const active = ref<number | null>(null)
 
@@ -21,7 +29,7 @@ function pick(i: number): void {
 <template>
   <q-card flat bordered class="q-mb-md">
     <q-card-section>
-      <div class="text-caption text-grey-7 q-mb-xs">Ответ {{ index + 1 }}</div>
+      <div class="text-caption text-grey-7 q-mb-xs">{{ t('reports.answer', { index: index + 1 }) }}</div>
       <HighlightedText :text="answer.text" :issues="issues" :active="active" @pick="pick" />
     </q-card-section>
 
@@ -49,13 +57,24 @@ function pick(i: number): void {
       </q-item>
     </q-list>
 
-    <q-card-section v-if="answer.better_phrasing" class="bg-grey-2 text-dark">
-      <div class="text-caption text-grey-8">Как можно сказать</div>
-      {{ answer.better_phrasing }}
+    <q-card-section v-if="wording">
+      <div class="suggested-wording">
+        <div class="row items-center justify-between q-mb-xs">
+          <div class="text-subtitle2">{{ t('reports.betterPhrasing') }}</div>
+          <q-btn
+            flat round dense class="wording-playback"
+            :icon="playing ? mdiPause : mdiPlay"
+            :loading="loading"
+            :aria-label="t(playing ? 'reports.pauseWording' : 'reports.playWording')"
+            @click="emit('playback')"
+          />
+        </div>
+        {{ wording }}
+      </div>
     </q-card-section>
 
     <q-card-section v-if="missedPoints.length">
-      <div class="text-caption text-grey-7">Что можно было добавить</div>
+      <div class="text-caption text-grey-7">{{ t('reports.missedPoints') }}</div>
       <q-list dense>
         <q-item v-for="(point, i) in missedPoints" :key="i" class="q-px-none">
           <q-item-section avatar style="min-width: 32px">
@@ -67,3 +86,30 @@ function pick(i: number): void {
     </q-card-section>
   </q-card>
 </template>
+
+
+<style scoped>
+.suggested-wording {
+  --wording-playback-background: rgba(9, 91, 79, 0.12);
+  background: #e9f3ee;
+  color: var(--app-text);
+  border-inline-start: 2px solid #9abdaf;
+  border-radius: 8px;
+  padding: 10px 12px;
+  line-height: 1.5;
+}
+:global(body.body--dark .suggested-wording) {
+  --wording-playback-background: rgba(229, 241, 233, 0.12);
+  background: #22362d;
+  border-inline-start-color: #507565;
+}
+.wording-playback {
+  background: var(--wording-playback-background);
+  min-width: 44px;
+  min-height: 44px;
+}
+.suggested-wording .text-subtitle2,
+.wording-playback {
+  color: var(--app-accent-text);
+}
+</style>

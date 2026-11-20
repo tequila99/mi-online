@@ -2,38 +2,30 @@ import createClient from 'openapi-fetch'
 
 import type { components, paths } from './schema'
 
-/** Typed API client. Same-origin: the dev server proxies /api (quasar.config.ts). */
-export const api = createClient<paths>({ baseUrl: '' })
+import { refreshSession } from './auth'
 
-export interface ApiClientHooks {
-  getKey: () => string
-  onUnauthorized: () => void
-}
+let onUnauthorized: () => void = () => undefined
 
-let installed = false
+export const api = createClient<paths>({
+  baseUrl: '',
+  credentials: 'same-origin',
+  async fetch(request) {
+    const response = await fetch(request.clone())
+    if (response.status !== 401) return response
 
-/** Adds the owner's key to every request and reports a rejected key. Idempotent (HMR-safe). */
-export function setupApiClient(hooks: ApiClientHooks): void {
-  if (installed) {
-    return
-  }
-  installed = true
-  api.use({
-    onRequest({ request }) {
-      const key = hooks.getKey()
-      if (key) {
-        request.headers.set('X-API-Key', key)
-      }
-      return request
-    },
-    onResponse({ response }) {
-      // 503 means "no key configured on the server": a different problem, not a bad key.
-      if (response.status === 401) {
-        hooks.onUnauthorized()
-      }
+    const refresh = await refreshSession()
+    if (!refresh.ok) {
+      if (refresh.status === 401) onUnauthorized()
       return response
-    },
-  })
+    }
+    const retried = await fetch(request)
+    if (retried.status === 401) onUnauthorized()
+    return retried
+  },
+})
+
+export function setupApiClient(handler: () => void): void {
+  onUnauthorized = handler
 }
 
 export type Schemas = components['schemas']

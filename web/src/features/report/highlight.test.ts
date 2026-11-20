@@ -76,7 +76,7 @@ describe('segmentText', () => {
 
 describe('categoryLabel', () => {
   it('translates known categories and passes unknown ones through', () => {
-    expect(categoryLabel('grammar')).toBe('Грамматика')
+    expect(categoryLabel('grammar')).toBe('Grammar')
     expect(categoryLabel('new-one')).toBe('new-one')
   })
 })

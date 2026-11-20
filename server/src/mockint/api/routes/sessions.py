@@ -1,15 +1,25 @@
+from statistics import mean
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import ValidationError
 
 from mockint.api.deps import ServicesDep, UserDep
 from mockint.api.schemas import (
     ApiError,
     CreateSessionRequest,
+    InterviewHint,
+    InterviewHistoryItem,
+    InterviewHistoryPage,
     LiveKitToken,
     SessionCreated,
     SessionSummary,
+)
+from mockint.application.interview_assistant import (
+    HintDisabledError,
+    HintNotReadyError,
+    HintUnavailableError,
 )
 from mockint.application.sessions import (
     CVNotFoundError,
@@ -17,7 +27,8 @@ from mockint.application.sessions import (
     SessionNotFoundError,
 )
 from mockint.domain.events import SessionEvent, UnknownEvent
-from mockint.domain.records import SessionRecord
+from mockint.domain.records import InterviewHistoryRecord, SessionRecord
+from mockint.domain.report import LanguageAssessment, TopicScore
 from mockint.domain.session import SessionConfig
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -52,7 +63,10 @@ async def create_session(
     except CVNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="CV not found") from exc
     return SessionCreated(
-        session_id=rec.id, user_id=rec.user_id, created_at=rec.created_at, config=body.config
+        session_id=rec.id,
+        user_id=rec.user_id,
+        created_at=rec.created_at,
+        config=SessionConfig.model_validate(rec.config.model_dump()),
     )
 
 
@@ -67,12 +81,81 @@ async def list_sessions(
     return [_summary(r) for r in recs]
 
 
+def _history_item(record: InterviewHistoryRecord) -> InterviewHistoryItem:
+    summary = _summary(record.session).model_dump()
+    if record.assessment is None:
+        return InterviewHistoryItem(**summary, report_status=record.report_status)
+    try:
+        language = LanguageAssessment.model_validate(record.assessment["language"])
+        technical = [TopicScore.model_validate(topic) for topic in record.assessment["technical"]]
+    except (KeyError, ValidationError):
+        return InterviewHistoryItem(**summary, report_status=record.report_status)
+    language_axes = [
+        language.grammar,
+        language.vocabulary,
+        language.appropriateness,
+        language.fluency,
+    ]
+    if language.pronunciation is not None:
+        language_axes.append(language.pronunciation)
+    parts = [mean(axis.score for axis in language_axes)]
+    if technical:
+        parts.append(mean(topic.score for topic in technical))
+    return InterviewHistoryItem(
+        **summary,
+        assessed_cefr=language.cefr,
+        rating=int(mean(parts) + 0.5) / 2,
+        report_status=record.report_status,
+    )
+
+
+@router.get("/history", operation_id="listInterviewHistory")
+async def interview_history(
+    services: ServicesDep,
+    user_id: UserDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 24,
+    before: UUID | None = None,
+    q: Annotated[str, Query(max_length=120)] = "",
+) -> InterviewHistoryPage:
+    records = await services.sessions.list_history(
+        user_id, limit=limit + 1, before=before, search=q
+    )
+    return InterviewHistoryPage(
+        items=[_history_item(record) for record in records[:limit]],
+        next_cursor=records[limit - 1].session.id if len(records) > limit else None,
+    )
+
+
 @router.get("/{session_id}", operation_id="getSession", responses=_NOT_FOUND)
 async def get_session(session_id: UUID, services: ServicesDep, user_id: UserDep) -> SessionSummary:
     try:
         return _summary(await services.session_service.get(user_id, session_id))
     except SessionNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found") from exc
+
+
+@router.post(
+    "/{session_id}/hint",
+    operation_id="requestInterviewHint",
+    responses={
+        **_NOT_FOUND,
+        403: {"model": ApiError},
+        409: {"model": ApiError},
+        503: {"model": ApiError},
+    },
+)
+async def request_hint(session_id: UUID, services: ServicesDep, user_id: UserDep) -> InterviewHint:
+    try:
+        seq, answer = await services.session_service.hint(user_id, session_id)
+    except SessionNotFoundError as exc:
+        raise HTTPException(404, "Session not found") from exc
+    except HintDisabledError as exc:
+        raise HTTPException(403, "Hints are disabled") from exc
+    except HintNotReadyError as exc:
+        raise HTTPException(409, "No current interview question") from exc
+    except HintUnavailableError as exc:
+        raise HTTPException(503, "Hint temporarily unavailable") from exc
+    return InterviewHint(question_seq=seq, answer=answer)
 
 
 @router.post(

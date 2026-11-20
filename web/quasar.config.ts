@@ -5,11 +5,9 @@ import { defineConfig } from '#q-app'
 
 export default defineConfig(() => ({
   // 'pinia' first: later boot files may use stores (see src/boot/pinia.ts).
-  boot: ['pinia', 'icons', 'api'],
+  boot: ['pinia', 'icons', 'i18n', 'api'],
 
   css: ['app.scss'],
-
-  extras: ['roboto-font'],
 
   build: {
     target: { browser: ['chrome103', 'edge111', 'firefox114', 'safari16.4', 'ios16.4'] },
@@ -18,6 +16,14 @@ export default defineConfig(() => ({
     vueRouterMode: 'hash',
     filenameBasedRouting: false,
     distDir: 'dist',
+    extendViteConf(viteConf) {
+      viteConf.build ??= {}
+      // Bundle fonts with the stylesheet so rendering needs no separate font request.
+      viteConf.build.assetsInlineLimit = (filePath) =>
+        /[/\\]@fontsource-variable[/\\](?:onest|golos-text)[/\\]files[/\\].+\.woff2$/.test(filePath)
+          ? true
+          : undefined
+    },
   },
 
   devServer: {

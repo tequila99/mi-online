@@ -22,7 +22,7 @@ class LanguageAnswerEval(StrictModel):
     turn_seq: int = Field(description="The seq of the evaluated answer, as given in the input")
     issues: list[QuotedIssue] = Field(default_factory=list)
     better_phrasing: str | None = Field(
-        default=None, description="'In your place I would say...' for the whole answer"
+        default=None, description="Replacement wording for the whole answer"
     )
 
 

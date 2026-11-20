@@ -1,3 +1,5 @@
+import { i18n } from '@/i18n'
+
 /**
  * Turns a transcript plus the evaluator's issue spans into renderable segments.
  *
@@ -51,15 +53,8 @@ export function segmentText(text: string, issues: readonly SpanLike[]): Segment[
   return segments
 }
 
-export const CATEGORY_LABELS: Record<string, string> = {
-  grammar: 'Грамматика',
-  vocabulary: 'Лексика',
-  appropriateness: 'Уместность',
-  fluency: 'Беглость',
-  terminology: 'Терминология',
-  pronunciation: 'Произношение',
-}
-
 export function categoryLabel(category: string): string {
-  return CATEGORY_LABELS[category] ?? category
+  const { t, te } = i18n.global
+  const key = `categories.${category}`
+  return te(key) ? t(key) : category
 }

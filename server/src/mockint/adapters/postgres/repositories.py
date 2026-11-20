@@ -9,15 +9,17 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import String, cast, delete, func, or_, select, true, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from mockint.adapters.postgres import tables as t
 from mockint.domain.common import utc_now
 from mockint.domain.records import (
     CVRecord,
+    InterviewHistoryRecord,
     LevelHistoryRecord,
     ReportRecord,
     ReportStatus,
@@ -29,6 +31,7 @@ from mockint.domain.records import (
 )
 from mockint.domain.session import SessionConfigSnapshot
 from mockint.domain.transcript import Word
+from mockint.ports.repositories import CVNotFoundError
 
 type Factory = async_sessionmaker[AsyncSession]
 
@@ -57,11 +60,44 @@ class PostgresCVRepository:
             row = await _owned(db, t.CVRow, user_id, cv_id)
             return _cv(row) if row else None
 
+    async def list_names(self, user_id: UUID) -> list[tuple[UUID, str, str]]:
+        async with self._factory() as db:
+            rows = await db.execute(
+                select(t.CVRow.id, t.CVRow.filename, t.CVRow.title)
+                .where(t.CVRow.user_id == user_id)
+                .order_by(t.CVRow.created_at.desc(), t.CVRow.id)
+            )
+            return [(row.id, row.filename, row.title or row.filename) for row in rows]
+
+    async def rename(self, user_id: UUID, cv_id: UUID, title: str) -> CVRecord | None:
+        async with self._factory.begin() as db:
+            row = await _owned(db, t.CVRow, user_id, cv_id, for_update=True)
+            if row is None:
+                return None
+            row.title = title
+            return _cv(row)
+
+    async def update_tags(self, user_id: UUID, cv_id: UUID, tags: list[str]) -> CVRecord | None:
+        async with self._factory.begin() as db:
+            row = await _owned(db, t.CVRow, user_id, cv_id, for_update=True)
+            if row is None:
+                return None
+            row.tags = tags
+            return _cv(row)
+
+    async def delete(self, user_id: UUID, cv_id: UUID) -> str | None:
+        async with self._factory.begin() as db:
+            row = await _owned(db, t.CVRow, user_id, cv_id, for_update=True)
+            if row is None:
+                return None
+            await db.delete(row)
+            return row.blob_key
+
     async def update_parsed(
         self, user_id: UUID, cv_id: UUID, *, text: str | None, profile: dict[str, Any] | None
     ) -> CVRecord | None:
         async with self._factory.begin() as db:
-            row = await _owned(db, t.CVRow, user_id, cv_id)
+            row = await _owned(db, t.CVRow, user_id, cv_id, for_update=True)
             if row is None:
                 return None
             row.text, row.profile = text, profile
@@ -76,6 +112,8 @@ class PostgresSessionRepository:
         self, user_id: UUID, config: SessionConfigSnapshot, cv_id: UUID | None = None
     ) -> SessionRecord:
         async with self._factory.begin() as db:
+            if cv_id is not None and not await _owned(db, t.CVRow, user_id, cv_id, for_update=True):
+                raise CVNotFoundError(str(cv_id))
             row = t.SessionRow(
                 id=uuid.uuid4(),
                 user_id=user_id,
@@ -93,6 +131,11 @@ class PostgresSessionRepository:
             row = await _owned(db, t.SessionRow, user_id, session_id)
             return _session(row) if row else None
 
+    async def get_for_agent(self, session_id: UUID) -> SessionRecord | None:
+        async with self._factory() as session:
+            row = await session.get(t.SessionRow, session_id)
+            return _session(row) if row else None
+
     async def list_recent(
         self, user_id: UUID, *, limit: int = 50, offset: int = 0
     ) -> list[SessionRecord]:
@@ -105,6 +148,70 @@ class PostgresSessionRepository:
                 .offset(offset)
             )
             return [_session(r) for r in rows]
+
+    async def list_history(
+        self, user_id: UUID, *, limit: int, before: UUID | None, search: str
+    ) -> list[InterviewHistoryRecord]:
+        session, report, version = t.SessionRow, t.ReportRow, t.ReportVersionRow
+        latest = (
+            select(
+                version.body["language"].label("language"),
+                version.body["technical"].label("technical"),
+            )
+            .where(
+                version.report_id == report.id,
+                version.user_id == user_id,
+                report.status == ReportStatus.READY,
+            )
+            .order_by(version.version.desc())
+            .limit(1)
+            .correlate(report)
+            .lateral()
+        )
+        query = (
+            select(session, report.status, latest.c.language, latest.c.technical)
+            .outerjoin(report, (report.session_id == session.id) & (report.user_id == user_id))
+            .outerjoin(latest, true())
+            .where(
+                session.user_id == user_id,
+                session.status.in_([SessionStatus.COMPLETED, SessionStatus.INTERRUPTED]),
+                session.started_at.is_not(None),
+            )
+            .order_by(session.created_at.desc(), session.id.desc())
+            .limit(limit)
+        )
+        if before is not None:
+            cursor = aliased(t.SessionRow)
+            marker = (
+                select(cursor.created_at, cursor.id)
+                .where(cursor.id == before, cursor.user_id == user_id)
+                .scalar_subquery()
+            )
+            query = query.where(tuple_(session.created_at, session.id) < marker)
+
+        for word in search.split():
+            query = query.where(
+                or_(
+                    cast(session.config["scope"], String).icontains(word, autoescape=True),
+                    session.config["title"].astext.icontains(word, autoescape=True),
+                    session.config["tech_level"].astext.icontains(word, autoescape=True),
+                    session.config["language_level"].astext.icontains(word, autoescape=True),
+                    latest.c.language["cefr"].astext.icontains(word, autoescape=True),
+                )
+            )
+
+        async with self._factory() as db:
+            rows = await db.execute(query)
+            return [
+                InterviewHistoryRecord(
+                    session=_session(row),
+                    report_status=report_status,
+                    assessment={"language": language, "technical": technical}
+                    if isinstance(language, dict) and isinstance(technical, list)
+                    else None,
+                )
+                for row, report_status, language, technical in rows
+            ]
 
     async def list_by_status(
         self, status: SessionStatus, *, limit: int = 100

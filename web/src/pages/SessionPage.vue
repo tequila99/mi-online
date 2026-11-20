@@ -1,20 +1,27 @@
 <script setup lang="ts">
 import {
+  mdiArrowLeft,
+  mdiClose,
   mdiClosedCaption,
   mdiClosedCaptionOutline,
+  mdiLightbulbOutline,
   mdiMicrophone,
   mdiMicrophoneOff,
   mdiPhoneHangup,
   mdiReplay,
   mdiSpeedometerSlow,
 } from '@mdi/js'
-import { useQuasar } from 'quasar'
-import { computed, onMounted, ref } from 'vue'
+import { useInterval, useQuasar } from 'quasar'
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 
 import { api, type SessionSummary } from '@/api/client'
 import { useLiveSession } from '@/composables/live-session'
+import { useInterviewHint } from '@/features/session/useInterviewHint'
 import { formatClock } from '@/shared/format'
+
+const { t } = useI18n()
 
 const props = defineProps<{ id: string }>()
 const $q = useQuasar()
@@ -23,6 +30,18 @@ const router = useRouter()
 const live = useLiveSession(() => props.id)
 const session = ref<SessionSummary | null>(null)
 const subtitles = ref(true)
+const captionsBox = useTemplateRef<HTMLElement>('captionsBox')
+const followCaptions = ref(true)
+
+function trackCaptionScroll(): void {
+  const box = captionsBox.value
+  if (box) followCaptions.value = box.scrollHeight - box.clientHeight - box.scrollTop < 32
+}
+
+watch([live.captions, subtitles], () => {
+  const box = captionsBox.value
+  if (box && followCaptions.value) box.scrollTop = box.scrollHeight
+}, { flush: 'post' })
 
 onMounted(async () => {
   const { data } = await api.GET('/api/sessions/{session_id}', {
@@ -37,24 +56,24 @@ const remaining = computed(() => formatClock(totalS.value - live.elapsedS.value)
 const status = computed(() => {
   switch (live.phase.value) {
     case 'idle':
-      return 'Готовы начать?'
+      return t('session.ready')
     case 'connecting':
-      return 'Подключаемся…'
+      return t('session.connecting')
     case 'reconnecting':
-      return 'Связь прервалась, восстанавливаем…'
+      return t('session.reconnecting')
     case 'dropped':
-      return 'Соединение потеряно'
+      return t('session.dropped')
     case 'ended':
-      return 'Интервью завершено'
+      return t('interviews.completed')
     default:
       if (live.micPending.value) {
-        return 'Разрешите доступ к микрофону'
+        return t('session.allowMic')
       }
       return live.agentSpeaking.value
-        ? 'Интервьюер говорит'
+        ? t('session.interviewerSpeaking')
         : live.userSpeaking.value
-          ? 'Вас слышно'
-          : 'Слушаю вас'
+          ? t('session.canHearYou')
+          : t('session.listening')
   }
 })
 
@@ -66,18 +85,94 @@ const orbClass = computed(() => ({
 
 const inCall = computed(() => ['live', 'reconnecting'].includes(live.phase.value))
 
+const hintOpen = ref(false)
+const displayedHint = ref<string>()
+const hintsEnabled = computed(() => session.value?.config.mode === 'learning')
+const canHint = computed(
+  () => hintsEnabled.value && live.phase.value === 'live',
+)
+const hint = useInterviewHint(
+  () => props.id,
+  () => {
+    const caption = live.captions.value.at(-1)
+    return caption ? `${caption.id}:${caption.text}` : ''
+  },
+  () => canHint.value,
+)
+
+const latestHint = computed(() =>
+  live.liveHint.value?.state === 'ready' ? live.liveHint.value.answer : hint.hint.value?.answer,
+)
+const nextHintReady = computed(() => Boolean(latestHint.value && latestHint.value !== displayedHint.value))
+watch([hintOpen, latestHint], ([open, answer]) => {
+  if (!open) displayedHint.value = undefined
+  else if (!displayedHint.value && answer) displayedHint.value = answer
+})
+
+function showNextHint(): void {
+  if (latestHint.value) displayedHint.value = latestHint.value
+}
+
+const hintPending = computed(() => live.liveHint.value?.state === 'pending' || hint.pending.value)
+const hintMessage = computed(() => {
+  if (hint.error.value) return t(hint.error.value)
+  return t(live.liveHint.value?.state === 'unavailable' ? 'session.hintUnavailable' : 'session.hintWaiting')
+})
+
+watch(live.liveHint, hint.reset)
+
+
+watch(live.endedByTimer, (ended) => {
+  if (ended) goToReport()
+})
+
+const { registerInterval, removeInterval } = useInterval()
+const checkCompletion = computed(() => {
+  const phase = live.phase.value
+  return phase === 'dropped' || (
+    session.value !== null && live.elapsedS.value >= totalS.value && inCall.value
+  )
+})
+let checking = false
+async function refreshCompletion(): Promise<void> {
+  if (!checkCompletion.value || checking) return
+  checking = true
+  try {
+    const { data } = await api.GET('/api/sessions/{session_id}', {
+      params: { path: { session_id: props.id } },
+    })
+    if (checkCompletion.value && (data?.status === 'completed' || data?.status === 'interrupted')) {
+      removeInterval()
+      goToReport()
+    }
+  } catch {
+    // A temporary network failure should not interrupt the session or stop polling.
+  } finally {
+    checking = false
+  }
+}
+
+watch(checkCompletion, (shouldCheck) => {
+  if (shouldCheck) {
+    void refreshCompletion()
+    registerInterval(refreshCompletion, 2500)
+  } else {
+    removeInterval()
+  }
+})
+
 async function ask(kind: 'repeat' | 'simplify'): Promise<void> {
   if (!(await live.request(kind))) {
-    $q.notify({ type: 'warning', message: 'Интервьюер сейчас не отвечает, попробуйте ещё раз' })
+    $q.notify({ type: 'warning', message: t('session.noResponse') })
   }
 }
 
 function confirmEnd(): void {
   $q.dialog({
-    title: 'Завершить интервью?',
-    message: 'Мы сразу построим отчёт по тому, что вы успели обсудить.',
-    cancel: { label: 'Продолжить', flat: true, noCaps: true },
-    ok: { label: 'Завершить', color: 'negative', noCaps: true },
+    title: t('session.endQuestion'),
+    message: t('session.endHint'),
+    cancel: { label: t('session.continue'), flat: true, noCaps: true },
+    ok: { label: t('session.end'), color: 'negative', noCaps: true },
   }).onOk(async () => {
     await live.end()
     await router.replace({ name: 'report', params: { id: props.id } })
@@ -92,21 +187,23 @@ function goToReport(): void {
 <template>
   <q-layout view="hHh lpR fFf" class="session-layout bg-dark text-white">
     <q-page-container>
-      <q-page class="column items-center justify-between q-pa-md session-page">
+      <q-page class="q-pa-md session-page" :style-fn="() => ({ minHeight: '0' })">
         <div class="full-width row items-center justify-between">
           <q-btn
             v-if="!inCall"
             flat
             no-caps
             color="white"
-            label="← Назад"
-            :to="{ name: 'setup' }"
+            :label="t('session.back')"
+            :icon="mdiArrowLeft"
+            class="app-back"
+            :to="{ name: 'interviews' }"
           />
           <span v-else />
           <div class="text-h6" aria-live="off">{{ remaining }}</div>
         </div>
 
-        <div class="column items-center q-gutter-y-md">
+        <div class="column items-center q-gutter-y-sm session-status">
           <div class="orb" :class="orbClass" aria-hidden="true" />
           <div class="text-h6" role="status">{{ status }}</div>
           <div v-if="live.error.value" class="text-negative text-center" role="alert">
@@ -114,32 +211,62 @@ function goToReport(): void {
           </div>
         </div>
 
-        <div v-if="subtitles && inCall" class="captions full-width" aria-live="polite">
+        <div
+          v-if="subtitles && inCall"
+          ref="captionsBox"
+          class="captions full-width"
+          tabindex="0"
+          :aria-label="t('session.captions')"
+          aria-live="polite"
+          @scroll.passive="trackCaptionScroll"
+        >
           <div
             v-for="c in live.captions.value"
             :key="c.id"
             class="q-mb-xs"
-            :class="[c.who === 'you' ? 'text-right text-grey-5' : 'text-white', { 'text-italic': !c.final }]"
+            :class="{ 'text-italic': !c.final }"
           >
             {{ c.text }}
           </div>
         </div>
         <div v-else class="captions" />
 
-        <div class="column items-center q-gutter-y-md full-width">
+        <q-dialog
+          v-model="hintOpen"
+          :position="$q.screen.lt.sm ? 'bottom' : 'standard'"
+          aria-labelledby="hint-title"
+          @hide="hint.reset"
+        >
+          <q-card class="hint-dialog">
+            <q-card-section class="row items-center justify-between">
+              <h2 id="hint-title" class="text-subtitle1 q-ma-none">{{ t('session.exampleAnswer') }}</h2>
+              <q-btn v-close-popup flat round dense :icon="mdiClose" :aria-label="t('common.close')" />
+            </q-card-section>
+            <q-card-section aria-live="polite" class="q-pt-none">
+              <p v-if="displayedHint" class="q-mb-none hint-text">{{ displayedHint }}</p>
+              <q-spinner v-else-if="hintPending" :aria-label="t('session.hintLoading')" />
+              <p v-else class="q-mb-none">{{ hintMessage }}</p>
+            </q-card-section>
+            <q-card-actions v-if="!hintPending && (nextHintReady || !displayedHint)" align="right">
+              <q-btn v-if="nextHintReady" flat no-caps :label="t('session.nextHint')" @click="showNextHint" />
+              <q-btn v-else flat no-caps :label="t('common.retry')" @click="hint.load" />
+            </q-card-actions>
+          </q-card>
+        </q-dialog>
+
+        <div class="column items-center q-gutter-y-sm full-width session-controls">
           <template v-if="live.phase.value === 'idle' || live.phase.value === 'dropped'">
             <q-btn
-              color="primary"
               size="lg"
               no-caps
               unelevated
               rounded
-              class="q-px-xl"
-              :label="live.phase.value === 'dropped' ? 'Вернуться к интервью' : 'Подключиться'"
+              class="q-px-xl app-action"
+              :label="live.phase.value === 'dropped' ? t('session.rejoin') : t('session.join')"
               @click="live.connect"
             />
             <div class="text-caption text-grey-5 text-center">
-              Понадобится микрофон. Лучше надеть наушники.
+              {{ t('session.equipment') }}
             </div>
           </template>
 
@@ -147,12 +274,12 @@ function goToReport(): void {
 
           <q-btn
             v-else-if="live.phase.value === 'ended'"
-            color="primary"
+            class="app-action"
             size="lg"
             no-caps
             unelevated
             rounded
-            label="Открыть отчёт"
+            :label="t('session.openReport')"
             @click="goToReport"
           />
 
@@ -163,7 +290,7 @@ function goToReport(): void {
                 size="lg"
                 :color="live.micEnabled.value ? 'grey-9' : 'negative'"
                 :icon="live.micEnabled.value ? mdiMicrophone : mdiMicrophoneOff"
-                :aria-label="live.micEnabled.value ? 'Выключить микрофон' : 'Включить микрофон'"
+                :aria-label="live.micEnabled.value ? t('session.micOff') : t('session.micOn')"
                 @click="live.setMic(!live.micEnabled.value)"
               />
               <q-btn
@@ -171,7 +298,7 @@ function goToReport(): void {
                 size="lg"
                 color="grey-9"
                 :icon="subtitles ? mdiClosedCaption : mdiClosedCaptionOutline"
-                aria-label="Субтитры"
+                :aria-label="t('session.captions')"
                 @click="subtitles = !subtitles"
               />
               <q-btn
@@ -179,17 +306,24 @@ function goToReport(): void {
                 size="lg"
                 color="negative"
                 :icon="mdiPhoneHangup"
-                aria-label="Завершить интервью"
+                :aria-label="t('session.endInterview')"
                 @click="confirmEnd"
               />
             </div>
             <div class="row q-gutter-sm justify-center">
               <q-btn
+                v-if="hintsEnabled"
+                outline no-caps color="white"
+                :icon="mdiLightbulbOutline" :label="t('session.hint')"
+                :disable="!canHint"
+                @click="hintOpen = true"
+              />
+              <q-btn
                 outline
                 no-caps
                 color="white"
                 :icon="mdiReplay"
-                label="Повторите"
+                :label="t('session.repeat')"
                 @click="ask('repeat')"
               />
               <q-btn
@@ -197,7 +331,7 @@ function goToReport(): void {
                 no-caps
                 color="white"
                 :icon="mdiSpeedometerSlow"
-                label="Проще"
+                :label="t('session.simplify')"
                 @click="ask('simplify')"
               />
             </div>
@@ -212,19 +346,46 @@ function goToReport(): void {
 .session-page {
   max-width: 560px;
   margin: 0 auto;
-  min-height: 100dvh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 12px;
+  overflow: hidden;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+.hint-dialog {
+  width: min(100%, 680px);
+  min-height: min(56dvh, 460px);
+}
+.q-dialog__inner--bottom .hint-dialog {
+  width: 100%;
+  max-width: none;
+  min-height: 65dvh;
+  border-radius: 16px 16px 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.hint-text,
+.captions {
+  font-size: clamp(18px, 4.5vw, 22px);
+  line-height: 1.5;
+}
+.hint-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .captions {
-  min-height: 96px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   max-width: 560px;
-  font-size: 1.05rem;
-  line-height: 1.4;
 }
 
 .orb {
-  width: 144px;
-  height: 144px;
+  width: clamp(56px, 17dvh, 128px);
+  aspect-ratio: 1;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #8c9eff, #3f51b5 70%);
   transition:
@@ -245,6 +406,21 @@ function goToReport(): void {
   &--user {
     background: radial-gradient(circle at 35% 30%, #80cbc4, #26a69a 70%);
     box-shadow: 0 0 40px 6px rgba(38, 166, 154, 0.5);
+  }
+}
+
+@media (max-height: 500px) {
+  .session-page {
+    gap: 6px;
+    padding-block: 8px;
+  }
+  .session-status {
+    flex-direction: row;
+    justify-content: center;
+    column-gap: 12px;
+  }
+  .session-controls :deep(.q-btn) {
+    font-size: 13px;
   }
 }
 

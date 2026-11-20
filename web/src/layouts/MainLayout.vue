@@ -1,49 +1,60 @@
 <script setup lang="ts">
-import { mdiAccountVoice, mdiChartBox, mdiKeyOutline } from '@mdi/js'
-import { ref } from 'vue'
+import { mdiAccountVoice, mdiFileDocumentOutline, mdiMenu } from '@mdi/js'
+import { onMounted, onUnmounted, provide, shallowRef } from 'vue'
+import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 
-import ApiKeyDialog from '@/components/ApiKeyDialog.vue'
-import { useAuthStore } from '@/stores/auth'
+import MainMenu from '@/components/MainMenu.vue'
+import { removedResumeKey } from '@/features/cv/useResumeDeletion'
 
-const auth = useAuthStore()
-const keyDialog = ref(false)
+const { t } = useI18n()
+
+const route = useRoute()
+provide(removedResumeKey, shallowRef<string | null>(null))
+const menuOpen = shallowRef(false)
+const portrait = window.matchMedia('(max-width: 767px) and (orientation: portrait)')
+const showFooter = shallowRef(portrait.matches)
+
+function updateFooter(event: MediaQueryListEvent): void {
+  showFooter.value = event.matches
+}
+
+onMounted(() => portrait.addEventListener('change', updateFooter))
+onUnmounted(() => portrait.removeEventListener('change', updateFooter))
 </script>
 
 <template>
-  <q-layout view="hHh lpR fFf">
-    <q-header elevated>
-      <q-toolbar>
-        <q-toolbar-title>Mock Interviews</q-toolbar-title>
+  <q-layout view="hHh LpR fFf">
+    <q-header class="app-header">
+      <q-toolbar class="app-toolbar">
         <q-btn
           flat
           round
-          :icon="mdiKeyOutline"
-          :color="auth.rejected || !auth.hasKey ? 'warning' : undefined"
-          aria-label="Ключ доступа"
-          @click="keyDialog = true"
-        >
-          <q-tooltip>Ключ доступа к API</q-tooltip>
-        </q-btn>
+          :icon="mdiMenu"
+          :aria-label="t('common.mainMenu')"
+          aria-controls="main-menu"
+          :aria-expanded="menuOpen"
+          @click="menuOpen = !menuOpen"
+        />
+        <q-toolbar-title>
+          <h1 v-if="route.meta.title" class="app-section-title q-my-none">{{ t(route.meta.title) }}</h1>
+        </q-toolbar-title>
       </q-toolbar>
     </q-header>
 
+    <q-drawer v-model="menuOpen" side="left" overlay bordered behavior="mobile" :width="288" no-swipe-open>
+      <MainMenu v-if="menuOpen" @close="menuOpen = false" />
+    </q-drawer>
+
     <q-page-container>
-      <q-banner v-if="auth.rejected" class="bg-warning text-dark" dense>
-        Сервер не принял ключ доступа.
-        <template #action>
-          <q-btn flat label="Ввести ключ" @click="keyDialog = true" />
-        </template>
-      </q-banner>
       <router-view />
     </q-page-container>
 
-    <q-footer elevated>
-      <q-tabs align="justify" indicator-color="white" no-caps>
-        <q-route-tab :to="{ name: 'setup' }" exact :icon="mdiAccountVoice" label="Интервью" />
-        <q-route-tab :to="{ name: 'reports' }" :icon="mdiChartBox" label="Отчёты" />
+    <q-footer v-if="showFooter" class="app-footer">
+      <q-tabs align="justify" active-color="primary" no-caps>
+        <q-route-tab :to="{ name: 'interviews' }" exact :icon="mdiAccountVoice" :label="t('navigation.interviews')" />
+        <q-route-tab :to="{ name: 'resumes' }" :icon="mdiFileDocumentOutline" :label="t('navigation.resumes')" />
       </q-tabs>
     </q-footer>
-
-    <ApiKeyDialog v-model="keyDialog" />
   </q-layout>
 </template>

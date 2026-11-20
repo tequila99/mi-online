@@ -46,7 +46,9 @@ class CVService:
     def max_bytes(self) -> int:
         return self._max_bytes
 
-    async def upload(self, user_id: UUID, filename: str, data: bytes) -> CVRecord:
+    async def upload(
+        self, user_id: UUID, filename: str, data: bytes, *, title: str | None = None
+    ) -> CVRecord:
         if len(data) > self._max_bytes:
             raise CVRejectedError(f"file is larger than {self._max_bytes} bytes", status=413)
         if not data.startswith(b"%PDF-"):
@@ -62,13 +64,18 @@ class CVService:
         record = CVRecord(
             id=cv_id,
             user_id=user_id,
-            filename=filename[:255],
+            filename=filename.replace("\\", "/").rsplit("/", 1)[-1][:255] or "cv.pdf",
+            title=title.strip() or None if title else None,
             blob_key=key,
             text=text,
             profile=None,
             created_at=utc_now(),
         )
-        await self._cvs.add(record)
+        try:
+            await self._cvs.add(record)
+        except Exception:
+            await self._remove_blob(key)
+            raise
         return await self.parse_profile(user_id, cv_id) or record
 
     async def parse_profile(self, user_id: UUID, cv_id: UUID) -> CVRecord | None:
@@ -94,6 +101,28 @@ class CVService:
 
     async def get(self, user_id: UUID, cv_id: UUID) -> CVRecord | None:
         return await self._cvs.get(user_id, cv_id)
+
+    async def file(self, user_id: UUID, cv_id: UUID) -> tuple[str, bytes] | None:
+        cv = await self._cvs.get(user_id, cv_id)
+        if cv is None:
+            return None
+        try:
+            return cv.filename, await self._blobs.get(cv.blob_key)
+        except KeyError:
+            return None
+
+    async def delete(self, user_id: UUID, cv_id: UUID) -> bool:
+        key = await self._cvs.delete(user_id, cv_id)
+        if key is None:
+            return False
+        await self._remove_blob(key)
+        return True
+
+    async def _remove_blob(self, key: str) -> None:
+        try:
+            await self._blobs.delete(key)
+        except OSError:
+            log.exception("Could not remove CV file %s", key)
 
     async def set_profile(self, user_id: UUID, cv_id: UUID, profile: CVProfile) -> CVRecord | None:
         """Manual correction of the grade, stack and projects."""

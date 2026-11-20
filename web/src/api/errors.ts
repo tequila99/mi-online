@@ -1,5 +1,7 @@
+import { i18n } from '@/i18n'
+
 /** A readable message from an API error body ({detail}) or a thrown value. */
-export function describeError(error: unknown, fallback = 'Что-то пошло не так'): string {
+export function describeError(error: unknown, fallback = i18n.global.t('common.genericError')): string {
   if (typeof error === 'string' && error) {
     return error
   }

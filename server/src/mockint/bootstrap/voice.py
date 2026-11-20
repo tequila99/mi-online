@@ -4,7 +4,7 @@ import io
 import logging
 import wave
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx2
@@ -12,9 +12,11 @@ from livekit.agents import tts, vad
 from livekit.plugins import openai
 
 from mockint.adapters.openai_compat_stt import OpenAICompatSTT
+from mockint.adapters.openai_compat_tts import resolve_voice
 from mockint.agent.plugins.stt import SegmentingSTT
 from mockint.agent.segment import Segment
 from mockint.config import Settings
+from mockint.domain.session import InterviewerVoice
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +38,15 @@ def voice_profiles(settings: Settings) -> dict[str, VoiceProfile]:
     }
 
 
-def profile_for(language: str, settings: Settings) -> VoiceProfile:
+def profile_for(
+    language: str, settings: Settings, voice: InterviewerVoice | None = None
+) -> VoiceProfile:
     profiles = voice_profiles(settings)
     base = language.split("-")[0].lower()
     if base not in profiles:
         raise ValueError(f"no voice profile for interview language {language!r}")
-    return profiles[base]
+    profile = profiles[base]
+    return replace(profile, tts_voice=resolve_voice(voice, profile.tts_voice))
 
 
 def _speech_conn(settings: Settings) -> dict[str, Any]:

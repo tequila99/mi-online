@@ -7,11 +7,13 @@ import { useAuthStore } from '@/stores/auth'
 
 export default defineBoot(({ app, router }) => {
   const auth = useAuthStore()
-  setupApiClient({
-    getKey: () => auth.apiKey,
-    onUnauthorized: () => {
-      auth.markRejected()
-    },
+  setupApiClient(() => {
+    auth.authenticated = false
+    void router.replace({ name: 'login' })
+  })
+  router.beforeEach(async (to) => {
+    if (to.meta.public || await auth.restore()) return true
+    return { name: 'login' }
   })
 
   const platform = detectPlatform()

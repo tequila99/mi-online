@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps<{ label: string; score: number; comment?: string }>()
 
@@ -18,7 +21,7 @@ const color = computed(() => (props.score >= 7 ? 'positive' : props.score >= 4 ?
       rounded
       size="8px"
       class="q-my-xs"
-      :aria-label="`${label}: ${score} из 10`"
+      :aria-label="t('reports.score', { label, score })"
     />
     <div v-if="comment" class="text-body2 text-grey-7">{{ comment }}</div>
   </div>

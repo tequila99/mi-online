@@ -62,6 +62,8 @@ class CVRow(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     user_id: Mapped[uuid.UUID] = _user_fk()
     filename: Mapped[str] = mapped_column(String(255))
+    title: Mapped[str | None] = mapped_column(String(255))
+    tags: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     blob_key: Mapped[str] = mapped_column(Text)
     text: Mapped[str | None] = mapped_column(Text)
     profile: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
@@ -188,3 +190,28 @@ class JobRow(Base):
     locked_until: Mapped[datetime | None] = _ts(nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts()
+
+
+class AuthAccountRow(Base):
+    __tablename__ = "auth_account"
+
+    email: Mapped[str] = mapped_column(String(254), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("user.id", ondelete="CASCADE"), unique=True
+    )
+    password_hash: Mapped[str] = mapped_column(Text)
+    verification_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    verification_sent_at: Mapped[datetime] = _ts()
+    reset_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    reset_sent_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
+class AuthSessionRow(Base):
+    __tablename__ = "auth_session"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("user.id", ondelete="CASCADE"), index=True
+    )
+    refresh_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

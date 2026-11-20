@@ -39,6 +39,8 @@ class CVRecord(StrictModel):
     id: UUID
     user_id: UUID
     filename: str
+    title: str | None = None
+    tags: list[str] | None = None
     blob_key: str = Field(description="Original file in the BlobStore")
     text: str | None = None
     profile: dict[str, Any] | None = Field(default=None, description="Structured profile (S3)")
@@ -55,6 +57,12 @@ class SessionRecord(StrictModel):
     created_at: AwareDatetime
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
+
+
+class InterviewHistoryRecord(StrictModel):
+    session: SessionRecord
+    report_status: ReportStatus | None = None
+    assessment: dict[str, Any] | None = None
 
 
 class TurnRecord(StrictModel):

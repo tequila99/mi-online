@@ -1,10 +1,13 @@
 import asyncio
 import json
+import logging
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+import httpx2
+from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 
 from mockint.api.deps import ServicesDep, UserDep
@@ -13,6 +16,9 @@ from mockint.application.evaluation.service import request_evaluation
 from mockint.domain.records import ReportRecord
 from mockint.domain.records import ReportStatus as ReportState
 from mockint.domain.report import Report
+from mockint.domain.session import InterviewerVoice
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -50,6 +56,10 @@ async def list_reports(services: ServicesDep, user_id: UserDep) -> list[ReportSu
     responses={**_NOT_FOUND, 409: {"model": ApiError, "description": "Report is not ready"}},
 )
 async def get_report(session_id: UUID, services: ServicesDep, user_id: UserDep) -> Report:
+    return await _ready_report(session_id, services, user_id)
+
+
+async def _ready_report(session_id: UUID, services: ServicesDep, user_id: UUID) -> Report:
     rec = await services.reports.get(user_id, session_id)
     if rec is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Report not found")
@@ -57,6 +67,51 @@ async def get_report(session_id: UUID, services: ServicesDep, user_id: UserDep) 
     if rec.status is not ReportState.READY or version is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=f"Report is {rec.status.value}")
     return Report.model_validate(version.body)
+
+
+@router.get(
+    "/{session_id}/answers/{turn_seq}/wording-audio",
+    operation_id="getReportWordingAudio",
+    response_class=Response,
+    responses={
+        **_NOT_FOUND,
+        200: {
+            "content": {
+                "audio/mpeg": {
+                    "schema": {
+                        "type": "string",
+                        "format": "binary",
+                    }
+                }
+            }
+        },
+    },
+)
+async def get_wording_audio(
+    session_id: UUID,
+    turn_seq: int,
+    services: ServicesDep,
+    user_id: UserDep,
+    voice: InterviewerVoice | None = None,
+) -> Response:
+    report = await _ready_report(session_id, services, user_id)
+    wording = next((a.better_phrasing for a in report.answers if a.turn_seq == turn_seq), None)
+    text = re.sub(
+        r"^in your place,?\s+i would say\s*[:\uFF1A]\s*",
+        "",
+        (wording or "").strip(),
+        flags=re.IGNORECASE,
+    )
+    if not text:
+        raise HTTPException(404, "Suggested wording not found")
+    if services.synthesize_wording is None:
+        raise HTTPException(503, "Speech synthesis unavailable")
+    try:
+        audio = await services.synthesize_wording(text, voice)
+    except httpx2.HTTPError as exc:
+        logger.warning("Suggested wording synthesis failed for session %s", session_id)
+        raise HTTPException(502, "Speech synthesis failed") from exc
+    return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{session_id}/status", operation_id="getReportStatus", responses=_NOT_FOUND)

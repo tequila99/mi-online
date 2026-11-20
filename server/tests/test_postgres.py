@@ -157,6 +157,8 @@ async def test_cv_roundtrip_and_update(factory: async_sessionmaker[AsyncSession]
     await repo.add(cv)
     assert await repo.get(USER, cv.id) == cv
     assert await repo.get(OTHER, cv.id) is None
+    assert await repo.list_names(USER) == [(cv.id, cv.filename, cv.filename)]
+    assert await repo.list_names(OTHER) == []
 
     updated = await repo.update_parsed(USER, cv.id, text="text", profile={"grade": "senior"})
     assert updated

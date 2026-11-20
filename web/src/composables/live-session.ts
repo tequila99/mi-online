@@ -9,8 +9,10 @@ import {
 } from 'livekit-client'
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 
+import { i18n } from '@/i18n'
 import { api } from '@/api/client'
 import { describeError } from '@/api/errors'
+import { decodeLiveHint, type LiveHint } from '@/features/session/liveHint'
 import { upsertCaption, requestPayload, type Caption, type RequestKind } from '@/features/session/captions'
 
 export type LivePhase =
@@ -33,7 +35,9 @@ export function useLiveSession(sessionId: () => string) {
   const micEnabled = ref(false)
   const micPending = ref(false) // the browser is asking for microphone access
   const captions = ref<Caption[]>([])
+  const liveHint = shallowRef<LiveHint>()
   const elapsedS = ref(0)
+  const endedByTimer = ref(false)
   const room = shallowRef<Room | null>(null)
   const audioElements: HTMLMediaElement[] = []
   let startedAt: number | null = null
@@ -60,7 +64,19 @@ export function useLiveSession(sessionId: () => string) {
       agentSpeaking.value = speakers.some((s) => s.kind === ParticipantKind.AGENT)
       userSpeaking.value = speakers.some((s) => s.identity === r.localParticipant.identity)
     })
+    r.on(RoomEvent.DataReceived, (payload, participant, _, topic) => {
+      if (participant?.kind !== ParticipantKind.AGENT) return
+      if (topic === 'mockint.ended' && new TextDecoder().decode(payload) === 'timer') {
+        phase.value = 'ended'
+        endedByTimer.value = true
+        return
+      }
+      if (topic !== 'mockint.hint') return
+      const message = decodeLiveHint(payload)
+      if (message) liveHint.value = message
+    })
     r.on(RoomEvent.Reconnecting, () => {
+      liveHint.value = undefined
       phase.value = 'reconnecting'
     })
     r.on(RoomEvent.Reconnected, () => {
@@ -77,14 +93,16 @@ export function useLiveSession(sessionId: () => string) {
     r.registerTextStreamHandler(TRANSCRIPTION_TOPIC, async (reader, participant) => {
       const attributes = reader.info.attributes ?? {}
       const id = attributes['lk.segment_id'] ?? reader.info.id
-      const who: Caption['who'] =
-        participant.identity === r.localParticipant.identity ? 'you' : 'interviewer'
+      if (participant.identity === r.localParticipant.identity) {
+        await reader.readAll().catch(() => undefined)
+        return
+      }
       let text = ''
       for await (const chunk of reader) {
         text += chunk
-        captions.value = upsertCaption(captions.value, { id, who, text, final: false })
+        captions.value = upsertCaption(captions.value, { id, who: 'interviewer', text, final: false })
       }
-      captions.value = upsertCaption(captions.value, { id, who, text, final: true })
+      captions.value = upsertCaption(captions.value, { id, who: 'interviewer', text, final: true })
     })
   }
 
@@ -100,8 +118,8 @@ export function useLiveSession(sessionId: () => string) {
     if (!data) {
       error.value =
         response.status === 409
-          ? 'Это интервью уже завершено'
-          : describeError(err, 'Не удалось получить доступ к интервью')
+          ? i18n.global.t('session.closed')
+          : describeError(err, i18n.global.t('session.accessFailed'))
       phase.value = response.status === 409 ? 'ended' : 'idle'
       return
     }
@@ -120,7 +138,7 @@ export function useLiveSession(sessionId: () => string) {
         elapsedS.value = Math.floor((Date.now() - (startedAt ?? Date.now())) / 1000)
       }, 1000)
     } catch (e) {
-      error.value = describeError(e, 'Не удалось подключиться')
+      error.value = describeError(e, i18n.global.t('session.connectionFailed'))
       await disconnectRoom()
       phase.value = 'idle'
       return
@@ -138,7 +156,7 @@ export function useLiveSession(sessionId: () => string) {
       error.value = ''
     } catch (e) {
       micEnabled.value = false
-      error.value = micDeniedHint(e) ?? describeError(e, 'Не удалось включить микрофон')
+      error.value = micDeniedHint(e) ?? describeError(e, i18n.global.t('session.micFailed'))
     } finally {
       micPending.value = false
     }
@@ -174,6 +192,7 @@ export function useLiveSession(sessionId: () => string) {
     removeInterval()
     const current = room.value
     room.value = null
+    liveHint.value = undefined
     for (const el of audioElements.splice(0)) {
       el.remove()
     }
@@ -195,7 +214,9 @@ export function useLiveSession(sessionId: () => string) {
     micEnabled,
     micPending,
     captions,
+    liveHint,
     elapsedS,
+    endedByTimer,
     connect,
     setMic,
     request,
@@ -206,10 +227,10 @@ export function useLiveSession(sessionId: () => string) {
 function micDeniedHint(e: unknown): string | null {
   const name = e instanceof Error ? e.name : ''
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return 'Нет доступа к микрофону. Разрешите его в настройках браузера и попробуйте снова.'
+    return i18n.global.t('session.micDenied')
   }
   if (name === 'NotFoundError') {
-    return 'Микрофон не найден.'
+    return i18n.global.t('session.micMissing')
   }
   return null
 }

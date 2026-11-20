@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { mdiArrowDown, mdiArrowUp, mdiEqual, mdiRefresh } from '@mdi/js'
+import { mdiArrowDown, mdiArrowLeft, mdiArrowUp, mdiEqual, mdiRefresh } from '@mdi/js'
 import { useInterval, useQuasar } from 'quasar'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 import { api, type Report } from '@/api/client'
 import { describeError } from '@/api/errors'
 import AnswerCard from '@/components/AnswerCard.vue'
 import ScoreBar from '@/components/ScoreBar.vue'
-import { REPORT_STATUS_LABELS, formatDateTime } from '@/shared/format'
+import { useWordingPlayback } from '@/features/report/useWordingPlayback'
+import { categoryLabel } from '@/features/report/highlight'
+import { formatDateTime, reportStatusLabel } from '@/shared/format'
+
+const { t } = useI18n()
 
 const props = defineProps<{ id: string }>()
 const $q = useQuasar()
@@ -22,15 +27,15 @@ const status = ref<string>('pending')
 const report = ref<Report | null>(null)
 const error = ref('')
 const loading = ref(true)
+const answersOpen = ref(false)
+const { active, playing, loading: wordingLoading, toggle, stop } = useWordingPlayback(() => {
+  $q.notify({ type: 'negative', message: t('reports.playbackFailed') })
+})
+watch([answersOpen, report, () => props.id], stop)
 
 const waiting = computed(() => status.value === 'pending' || status.value === 'running')
 
-const AXES = [
-  ['grammar', 'Грамматика'],
-  ['vocabulary', 'Лексика'],
-  ['appropriateness', 'Уместность'],
-  ['fluency', 'Беглость'],
-] as const
+const AXES = ['grammar', 'vocabulary', 'appropriateness', 'fluency'] as const
 
 async function loadReport(): Promise<void> {
   const { data, error: err } = await api.GET('/api/reports/{session_id}', {
@@ -39,7 +44,7 @@ async function loadReport(): Promise<void> {
   if (data) {
     report.value = data
   } else {
-    error.value = describeError(err, 'Не удалось загрузить отчёт')
+    error.value = describeError(err, t('reports.loadFailed'))
   }
 }
 
@@ -53,7 +58,7 @@ async function refresh(): Promise<void> {
       return
     }
     removeInterval()
-    error.value = response.status === 404 ? 'Отчёта по этому интервью нет' : describeError(err)
+    error.value = response.status === 404 ? t('reports.notFound') : describeError(err)
     return
   }
   notFoundPolls = 0
@@ -106,7 +111,7 @@ const changeColor = computed(() =>
 
 <template>
   <q-page class="app-page">
-    <q-btn flat no-caps label="← Все отчёты" :to="{ name: 'reports' }" class="q-mb-sm" />
+    <q-btn flat no-caps :icon="mdiArrowLeft" :label="t('reports.back')" :to="{ name: 'interviews' }" class="app-back q-mb-sm" />
 
     <div v-if="loading" class="flex flex-center q-pa-xl"><q-spinner size="32px" /></div>
 
@@ -114,19 +119,18 @@ const changeColor = computed(() =>
 
     <q-card v-else-if="waiting" flat bordered class="text-center q-pa-lg">
       <q-spinner-dots size="40px" color="primary" />
-      <div class="text-subtitle1 q-mt-md">{{ REPORT_STATUS_LABELS[status] }}…</div>
+      <div class="text-subtitle1 q-mt-md">{{ reportStatusLabel(status) }}…</div>
       <div class="text-body2 text-grey-7">
-        Отчёт строится, обычно это занимает меньше минуты. Страницу можно не закрывать.
+        {{ t('reports.waiting') }}
       </div>
     </q-card>
 
     <q-card v-else-if="status === 'failed'" flat bordered class="q-pa-lg">
-      <div class="text-subtitle1">Отчёт не удалось построить</div>
+      <div class="text-subtitle1">{{ t('reports.generationFailed') }}</div>
       <div class="text-body2 text-grey-7 q-my-sm">
-        Так бывает, если в интервью не было ответов или оценка не получилась. Можно попробовать
-        ещё раз.
+        {{ t('reports.generationHint') }}
       </div>
-      <q-btn color="primary" no-caps :icon="mdiRefresh" label="Оценить заново" @click="rerun" />
+      <q-btn unelevated class="app-action" no-caps :icon="mdiRefresh" :label="t('reports.rerun')" @click="rerun" />
     </q-card>
 
     <template v-else-if="report">
@@ -138,12 +142,12 @@ const changeColor = computed(() =>
             </q-avatar>
           </div>
           <div class="col">
-            <div class="text-subtitle1">Уровень языка по итогам интервью</div>
+            <div class="text-subtitle1">{{ t('reports.languageResult') }}</div>
             <div class="text-caption text-grey-7">
               {{ formatDateTime(report.meta.created_at) }}
             </div>
             <q-chip v-if="report.meta.partial" dense color="warning" text-color="dark">
-              Неполное интервью
+              {{ t('reports.incomplete') }}
             </q-chip>
           </div>
         </q-card-section>
@@ -151,34 +155,34 @@ const changeColor = computed(() =>
           <div class="text-body2">
             <q-icon :name="changeIcon" :color="changeColor" />
             <template v-if="progress.previous_cefr">
-              Раньше был {{ progress.previous_cefr }}
-              <span v-if="progress.cefr_change === 'up'"> — вы выросли</span>
-              <span v-else-if="progress.cefr_change === 'same'"> — уровень держится</span>
+              {{ t('reports.previousLevel', { level: progress.previous_cefr }) }}
+              <span v-if="progress.cefr_change === 'up'"> — {{ t('reports.levelUp') }}</span>
+              <span v-else-if="progress.cefr_change === 'same'"> — {{ t('reports.levelSame') }}</span>
             </template>
-            <span class="text-grey-7"> · сравнение с {{ progress.sessions_compared }} пред.</span>
+            <span class="text-grey-7"> · {{ t('reports.comparison', progress.sessions_compared) }}</span>
           </div>
-          <div v-for="t in progress.topics" :key="t.topic" class="text-caption text-grey-8">
-            {{ t.topic }}: {{ t.previous_score }} → {{ t.current_score }}
+          <div v-for="topic in progress.topics" :key="topic.topic" class="text-caption text-grey-8">
+            {{ topic.topic }}: {{ topic.previous_score }} → {{ topic.current_score }}
           </div>
         </q-card-section>
       </q-card>
 
       <q-card flat bordered class="q-mb-md">
         <q-card-section>
-          <div class="text-h6 q-mb-md">Язык</div>
+          <div class="text-h6 q-mb-md">{{ t('reports.language') }}</div>
           <ScoreBar
-            v-for="[key, label] in AXES"
-            :key="key"
-            :label="label"
-            :score="report.language[key].score"
-            :comment="report.language[key].comment"
+            v-for="axis in AXES"
+            :key="axis"
+            :label="categoryLabel(axis)"
+            :score="report.language[axis].score"
+            :comment="report.language[axis].comment"
           />
         </q-card-section>
       </q-card>
 
       <q-card v-if="report.technical.length" flat bordered class="q-mb-md">
         <q-card-section>
-          <div class="text-h6 q-mb-md">Техническая часть</div>
+          <div class="text-h6 q-mb-md">{{ t('reports.technical') }}</div>
           <ScoreBar
             v-for="topic in report.technical"
             :key="topic.topic"
@@ -189,10 +193,28 @@ const changeColor = computed(() =>
         </q-card-section>
       </q-card>
 
-      <div class="text-h6 q-mb-sm">Ваши ответы</div>
-      <AnswerCard v-for="(a, i) in report.answers" :key="a.turn_seq" :answer="a" :index="i" />
+      <q-card v-if="report.answers.length" flat bordered class="q-mb-md">
+        <q-expansion-item
+          v-model="answersOpen"
+          :label="t('reports.answers')"
+          :caption="String(report.answers.length)"
+          header-class="q-px-md q-py-sm text-subtitle1"
+        >
+          <div v-if="answersOpen" class="q-px-md q-pb-sm">
+            <AnswerCard
+              v-for="(a, i) in report.answers"
+              :key="a.turn_seq"
+              :answer="a"
+              :index="i"
+              :playing="active === a.turn_seq && playing"
+              :loading="active === a.turn_seq && wordingLoading"
+              @playback="toggle(props.id, a.turn_seq)"
+            />
+          </div>
+        </q-expansion-item>
+      </q-card>
       <div class="q-mt-md text-center">
-        <q-btn flat no-caps :icon="mdiRefresh" label="Оценить заново" @click="rerun" />
+        <q-btn flat no-caps :icon="mdiRefresh" :label="t('reports.rerun')" @click="rerun" />
       </div>
     </template>
   </q-page>

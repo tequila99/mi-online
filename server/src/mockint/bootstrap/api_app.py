@@ -5,6 +5,8 @@ from mockint import __version__
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
 from mockint.adapters.null_pronunciation import NullPronunciationScorer
+from mockint.adapters.openai_compat_tts import OpenAICompatTTS
+from mockint.adapters.postgres.auth import PostgresAuth
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.job_queue import PostgresJobQueue
 from mockint.adapters.postgres.repositories import (
@@ -19,6 +21,7 @@ from mockint.adapters.pypdf_text import PypdfTextExtractor
 from mockint.api.app import build_app
 from mockint.api.deps import Services
 from mockint.application.cv import CVService
+from mockint.application.interview_assistant import InterviewAssistant
 from mockint.application.sessions import SessionService
 from mockint.bootstrap.livekit_tokens import LiveKitTokenIssuer
 from mockint.bootstrap.llm import build_chat_llm
@@ -42,6 +45,18 @@ def build_services(settings: Settings) -> Services:
         # A little longer than the agent's own wait, so the agent ends the session first.
         departure_timeout_s=int(settings.reconnect_window_s) + 15,
     )
+    jwt_secret = settings.auth_jwt_secret.get_secret_value()
+    auth = (
+        PostgresAuth(
+            db,
+            jwt_secret,
+            settings.app_url,
+            mail_key=settings.notisend_api_key.get_secret_value(),
+            sender=settings.from_email,
+        )
+        if jwt_secret
+        else None
+    )
     return Services(
         blob_store=blobs,
         pronunciation=NullPronunciationScorer(),
@@ -61,10 +76,21 @@ def build_services(settings: Settings) -> Services:
             model=settings.cv_parser_model,
             max_bytes=settings.cv_max_bytes,
         ),
-        session_service=SessionService(sessions=sessions, cvs=cvs, events=events, tokens=tokens),
+        session_service=SessionService(
+            sessions=sessions,
+            cvs=cvs,
+            events=events,
+            tokens=tokens,
+            assistant=InterviewAssistant(
+                llm if settings.openrouter_api_key.get_secret_value() else None,
+                settings.interviewer_model,
+            ),
+        ),
         user_id=settings.default_user_id,
         api_key=settings.api_key.get_secret_value(),
         allow_unauthenticated=settings.allow_unauthenticated,
+        auth=auth,
+        synthesize_wording=OpenAICompatTTS(settings).synthesize,
     )
 
 

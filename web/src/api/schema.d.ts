@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/api/cv": {
+    "/api/auth/confirm": {
         parameters: {
             query?: never;
             header?: never;
@@ -12,6 +12,143 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        /** Confirm */
+        post: operations["confirm_api_auth_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/forgot-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Forgot Password */
+        post: operations["forgot_password_api_auth_forgot_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login */
+        post: operations["login_api_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout */
+        post: operations["logout_api_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh */
+        post: operations["refresh_api_auth_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register */
+        post: operations["register_api_auth_register_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Password */
+        post: operations["reset_password_api_auth_reset_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Session */
+        get: operations["session_api_auth_session_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Cvs */
+        get: operations["listCvs"];
         put?: never;
         /** Upload Cv */
         post: operations["uploadCv"];
@@ -30,6 +167,24 @@ export interface paths {
         };
         /** Get Cv */
         get: operations["getCv"];
+        put?: never;
+        post?: never;
+        /** Delete Cv */
+        delete: operations["deleteCv"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cv/{cv_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Cv */
+        get: operations["downloadCv"];
         put?: never;
         post?: never;
         delete?: never;
@@ -78,6 +233,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cv/{cv_id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Cv Tags */
+        patch: operations["updateCvTags"];
+        trace?: never;
+    };
+    "/api/cv/{cv_id}/title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename Cv */
+        patch: operations["renameCv"];
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -121,6 +310,23 @@ export interface paths {
         };
         /** Get Report */
         get: operations["getReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/{session_id}/answers/{turn_seq}/wording-audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Wording Audio */
+        get: operations["getReportWordingAudio"];
         put?: never;
         post?: never;
         delete?: never;
@@ -204,6 +410,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Interview History */
+        get: operations["listInterviewHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -232,6 +455,23 @@ export interface paths {
         get: operations["listSessionEvents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/hint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Hint */
+        post: operations["requestInterviewHint"];
         delete?: never;
         options?: never;
         head?: never;
@@ -319,7 +559,7 @@ export interface components {
         AnswerReview: {
             /**
              * Better Phrasing
-             * @description 'In your place I would say...'
+             * @description Suggested replacement wording
              */
             better_phrasing?: string | null;
             /** Issues */
@@ -342,6 +582,14 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** AuthIdentity */
+        AuthIdentity: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
         /** AxisScore */
         AxisScore: {
             /** Comment */
@@ -353,6 +601,8 @@ export interface components {
         Body_uploadCv: {
             /** File */
             file: string;
+            /** Title */
+            title?: string | null;
         };
         /**
          * CEFRLevel
@@ -394,6 +644,28 @@ export interface components {
             /** Technologies */
             technologies?: string[];
         };
+        /** CVSummary */
+        CVSummary: {
+            /**
+             * Cv Id
+             * Format: uuid
+             */
+            cv_id: string;
+            /** Filename */
+            filename: string;
+            /** Title */
+            title: string;
+        };
+        /** CVTags */
+        CVTags: {
+            /** Tags */
+            tags: string[];
+        };
+        /** CVTitle */
+        CVTitle: {
+            /** Title */
+            title: string;
+        };
         /** CVUploaded */
         CVUploaded: {
             /**
@@ -409,11 +681,20 @@ export interface components {
             /** Filename */
             filename: string;
             profile?: components["schemas"]["CVProfile"] | null;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
             /**
              * User Id
              * Format: uuid
              */
             user_id: string;
+        };
+        /** ConfirmationInput */
+        ConfirmationInput: {
+            /** Token */
+            token: string;
         };
         /**
          * ConnectionEvent
@@ -519,6 +800,13 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** FictionalRole */
+        FictionalRole: {
+            /** Company */
+            company: string;
+            /** Position */
+            position: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -534,6 +822,55 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** InterviewHint */
+        InterviewHint: {
+            /** Answer */
+            answer: string;
+            /** Question Seq */
+            question_seq: number;
+        };
+        /** InterviewHistoryItem */
+        InterviewHistoryItem: {
+            assessed_cefr?: components["schemas"]["CEFRLevel"] | null;
+            config: components["schemas"]["SessionConfig"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Cv Id */
+            cv_id: string | null;
+            /** Ended At */
+            ended_at: string | null;
+            /** Rating */
+            rating?: number | null;
+            /** Report Status */
+            report_status?: ("pending" | "running" | "ready" | "failed") | null;
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "created" | "active" | "completed" | "interrupted";
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /** InterviewHistoryPage */
+        InterviewHistoryPage: {
+            /** Items */
+            items: components["schemas"]["InterviewHistoryItem"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /**
          * InterviewMode
          * @enum {string}
@@ -544,6 +881,11 @@ export interface components {
          * @enum {string}
          */
         InterviewStage: "small_talk" | "experience" | "technical" | "candidate_questions" | "wrap_up";
+        /**
+         * InterviewerVoice
+         * @enum {string}
+         */
+        InterviewerVoice: "american_female" | "american_male" | "british_female" | "british_male";
         /** Issue */
         Issue: {
             category: components["schemas"]["IssueCategory"];
@@ -586,6 +928,16 @@ export interface components {
             token: string;
             /** Url */
             url: string;
+        };
+        /** LoginInput */
+        LoginInput: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Password */
+            password: string;
         };
         /** MetricsEvent */
         MetricsEvent: {
@@ -644,6 +996,15 @@ export interface components {
             /** Turn Seq */
             turn_seq?: number | null;
         };
+        /** NewPassword */
+        NewPassword: {
+            /** Confirmation */
+            confirmation: string;
+            /** Password */
+            password: string;
+            /** Token */
+            token: string;
+        };
         /**
          * PassInfo
          * @description Which prompt and model produced one evaluation pass.
@@ -669,6 +1030,16 @@ export interface components {
             sessions_compared: number;
             /** Topics */
             topics?: components["schemas"]["TopicProgress"][];
+        };
+        /** RegisterInput */
+        RegisterInput: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Password */
+            password: string;
         };
         /** Report */
         Report: {
@@ -761,30 +1132,39 @@ export interface components {
              */
             user_id: string;
         };
+        /** ResetRequest */
+        ResetRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+        };
         /**
          * SessionConfig
          * @description Interview settings as accepted from the client, frozen at session start.
          */
         SessionConfig: {
-            /**
-             * Duration Min
-             * @enum {integer}
-             */
-            duration_min: 15 | 30 | 45;
+            /** Duration Min */
+            duration_min: number;
             /**
              * Interview Language
              * @default en
              */
             interview_language: string;
+            interviewer_voice?: components["schemas"]["InterviewerVoice"] | null;
             language_level: components["schemas"]["CEFRLevel"];
             /** @default realism */
             mode: components["schemas"]["InterviewMode"];
+            scenario?: components["schemas"]["FictionalRole"] | null;
             /**
              * Scope
              * @description Technologies or topics, e.g. 'postgres', 'system design'
              */
             scope: string[];
             tech_level: components["schemas"]["TechLevel"];
+            /** Title */
+            title?: string | null;
         };
         /**
          * SessionConfigSnapshot
@@ -798,14 +1178,19 @@ export interface components {
             duration_min: number;
             /** Interview Language */
             interview_language: string;
+            /** Interviewer Voice */
+            interviewer_voice?: string | null;
             /** Language Level */
             language_level: string;
             /** Mode */
             mode: string;
+            scenario?: components["schemas"]["FictionalRole"] | null;
             /** Scope */
             scope: string[];
             /** Tech Level */
             tech_level: string;
+            /** Title */
+            title?: string | null;
         };
         /** SessionCreated */
         SessionCreated: {
@@ -1169,6 +1554,253 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    confirm_api_auth_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmationInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forgot_password_api_auth_forgot_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    login_api_auth_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    refresh_api_auth_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    register_api_auth_register_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_password_api_auth_reset_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_api_auth_session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthIdentity"];
+                };
+            };
+        };
+    };
+    listCvs: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CVSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     uploadCv: {
         parameters: {
             query?: never;
@@ -1244,6 +1876,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CVUploaded"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteCv: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                cv_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    downloadCv: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                cv_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
                 };
             };
             /** @description Not Found */
@@ -1356,6 +2072,100 @@ export interface operations {
             };
         };
     };
+    updateCvTags: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                cv_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CVTags"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CVUploaded"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renameCv: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                cv_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CVTitle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CVSummary"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;
@@ -1442,6 +2252,52 @@ export interface operations {
             };
             /** @description Report is not ready */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getReportWordingAudio: {
+        parameters: {
+            query?: {
+                voice?: components["schemas"]["InterviewerVoice"] | null;
+            };
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+                turn_seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/mpeg": string;
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1669,6 +2525,42 @@ export interface operations {
             };
         };
     };
+    listInterviewHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+                before?: string | null;
+                q?: string;
+            };
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewHistoryPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getSession: {
         parameters: {
             query?: never;
@@ -1751,6 +2643,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    requestInterviewHint: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewHint"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };

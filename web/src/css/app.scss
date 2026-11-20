@@ -1,9 +1,178 @@
-// Mobile-first: one column, content never wider than a phone-friendly measure.
+@import url('@fontsource-variable/golos-text/index.css');
+@import url('@fontsource-variable/onest/index.css');
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.text-h1,
+.text-h2,
+.text-h3,
+.text-h4,
+.text-h5,
+.text-h6,
+.text-subtitle1,
+.text-subtitle2,
+.q-toolbar__title,
+.q-dialog__title {
+  font-family: 'Onest Variable', system-ui, sans-serif;
+  font-weight: 650;
+}
+
+body {
+  --app-bg: #f2f6f4;
+  --app-surface: #fff;
+  --app-border: #d4e1da;
+  --app-text: #1c3029;
+  --app-muted: #526b61;
+  --app-tint: #dcefe8;
+  --app-accent-text: #095b4f;
+  --app-section-title: #805716;
+  background: var(--app-bg);
+  color: var(--app-text);
+}
+
+body.body--dark {
+  --app-bg: #111a17;
+  --app-surface: #182621;
+  --app-border: #34473e;
+  --app-text: #e5f1e9;
+  --app-muted: #a9bfb3;
+  --app-tint: #203e34;
+  --app-accent-text: #9ee4cd;
+  --app-section-title: #f5be65;
+  --q-primary: #147968;
+  --q-secondary: #236b5d;
+  background: var(--app-bg);
+  color: var(--app-text);
+}
+
+.app-header,
+.app-footer {
+  background: var(--app-surface);
+  color: var(--app-text);
+}
+
+.app-header {
+  border-bottom: 1px solid var(--app-border);
+}
+
+.app-footer {
+  border-top: 1px solid var(--app-border);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.app-footer .q-tab--active {
+  color: var(--app-accent-text) !important;
+}
+
+.app-toolbar {
+  min-height: 60px;
+  gap: 8px;
+}
+
+.app-section-title {
+  color: var(--app-section-title);
+  font-size: clamp(22px, 4vw, 26px);
+  line-height: 1.25;
+}
+
 .app-page {
   width: 100%;
-  max-width: 720px;
+  max-width: 780px;
   margin: 0 auto;
-  padding: 16px;
+  padding: clamp(16px, 4vw, 32px);
+}
+
+.app-page > .text-h6 {
+  font-size: clamp(24px, 4vw, 32px);
+  line-height: 1.25;
+}
+
+.q-card {
+  border: 1px solid var(--app-border);
+  border-radius: 16px;
+  background: var(--app-surface);
+  color: var(--app-text);
+}
+
+.q-card {
+  box-shadow: none;
+}
+
+.app-list-card {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 14px;
+}
+
+.app-list-title {
+  font: 650 16px/1.3 'Onest Variable', system-ui, sans-serif;
+}
+
+.app-list-avatar {
+  color: var(--app-accent-text);
+  background: var(--app-tint);
+}
+
+.resume-delete {
+  color: var(--q-negative);
+}
+body.body--dark .resume-delete {
+  color: #ff8288;
+}
+
+.app-action {
+  background: var(--app-section-title);
+  color: #fff;
+}
+
+body.body--dark .app-action {
+  color: #241a0a;
+}
+
+.app-action-outline {
+  color: var(--app-section-title);
+}
+
+.app-back {
+  min-height: 48px;
+}
+.app-back .q-icon {
+  font-size: 30px;
+}
+
+.app-fab {
+  width: 48px;
+  height: 48px;
+}
+
+.q-btn:not(.q-btn--round) {
+  border-radius: 9px;
+}
+
+.q-btn.q-btn--standard::before,
+.q-btn.q-btn--standard:active::before {
+  box-shadow: none;
+}
+
+.app-page .text-grey-6,
+.app-page .text-grey-7,
+.app-page .text-grey-8 {
+  color: var(--app-muted) !important;
+}
+
+.app-page .bg-grey-3,
+.app-page .bg-blue-1 {
+  background: var(--app-tint) !important;
+  color: var(--app-text);
+}
+
+:where(a, button, [tabindex]):focus-visible {
+  outline: 2px solid var(--app-accent-text);
+  outline-offset: 2px;
 }
 
 // Error spans in a report transcript. The underline carries the meaning, so colour alone is

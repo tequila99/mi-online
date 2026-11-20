@@ -23,24 +23,25 @@ logger = logging.getLogger(__name__)
 _COMPLETED: frozenset[EndReason] = frozenset({"timer", "user"})
 
 
-async def mark_started(session_id: UUID, settings: Settings) -> None:
+async def mark_started(session_id: UUID, user_id: UUID, settings: Settings) -> None:
     engine = create_engine(settings.database_url)
     try:
         sessions = PostgresSessionRepository(create_session_factory(engine))
-        await sessions.set_status(settings.default_user_id, session_id, SessionStatus.ACTIVE)
+        await sessions.set_status(user_id, session_id, SessionStatus.ACTIVE)
     except Exception:
         logger.warning("could not mark session %s active", session_id, exc_info=True)
     finally:
         await engine.dispose()
 
 
-async def finalize_session(session_id: UUID, reason: EndReason | None, settings: Settings) -> None:
+async def finalize_session(
+    session_id: UUID, user_id: UUID, reason: EndReason | None, settings: Settings
+) -> None:
     """Close the session row and queue its evaluation."""
     engine = create_engine(settings.database_url)
     try:
         db = create_session_factory(engine)
         sessions = PostgresSessionRepository(db)
-        user_id = settings.default_user_id
         status = SessionStatus.COMPLETED if reason in _COMPLETED else SessionStatus.INTERRUPTED
         if await sessions.set_status(user_id, session_id, status, end_reason=reason) is None:
             return

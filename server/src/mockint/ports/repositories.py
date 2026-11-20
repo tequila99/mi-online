@@ -5,6 +5,7 @@ from uuid import UUID
 
 from mockint.domain.records import (
     CVRecord,
+    InterviewHistoryRecord,
     LevelHistoryRecord,
     ReportRecord,
     ReportStatus,
@@ -15,6 +16,10 @@ from mockint.domain.records import (
     UserRecord,
 )
 from mockint.domain.session import SessionConfigSnapshot
+
+
+class CVNotFoundError(LookupError):
+    pass
 
 
 @runtime_checkable
@@ -29,6 +34,14 @@ class CVRepository(Protocol):
     async def add(self, cv: CVRecord) -> None: ...
 
     async def get(self, user_id: UUID, cv_id: UUID) -> CVRecord | None: ...
+
+    async def list_names(self, user_id: UUID) -> list[tuple[UUID, str, str]]: ...
+
+    async def rename(self, user_id: UUID, cv_id: UUID, title: str) -> CVRecord | None: ...
+
+    async def update_tags(self, user_id: UUID, cv_id: UUID, tags: list[str]) -> CVRecord | None: ...
+
+    async def delete(self, user_id: UUID, cv_id: UUID) -> str | None: ...
 
     async def update_parsed(
         self, user_id: UUID, cv_id: UUID, *, text: str | None, profile: dict[str, Any] | None
@@ -48,6 +61,10 @@ class SessionRepository(Protocol):
     ) -> list[SessionRecord]:
         """Newest first."""
         ...
+
+    async def list_history(
+        self, user_id: UUID, *, limit: int, before: UUID | None, search: str
+    ) -> list[InterviewHistoryRecord]: ...
 
     async def list_by_status(
         self, status: SessionStatus, *, limit: int = 100
