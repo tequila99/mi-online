@@ -92,7 +92,7 @@ async function submit(): Promise<void> {
       </q-card-section>
       <q-card-section>
         <q-spinner v-if="confirming" :aria-label="t('auth.verifying')" />
-        <q-form v-else class="q-gutter-md" @submit="submit">
+        <q-form v-else class="app-form-stack" @submit="submit">
           <div v-if="notice" role="status">{{ notice }}</div>
           <div v-if="error" class="text-negative" role="alert">{{ error }}</div>
           <q-input v-model="email" outlined type="email" :label="t('auth.email')" autocomplete="username" required />

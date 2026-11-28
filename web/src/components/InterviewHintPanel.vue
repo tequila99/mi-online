@@ -26,7 +26,7 @@ v-model="open" :position="$q.screen.lt.sm ? 'bottom' : 'standard'"
         <q-spinner v-else-if="pending" size="36px" :aria-label="t('session.hintLoading')" />
         <p v-else class="hint-text q-mb-none">{{ message }}</p>
       </q-card-section>
-      <q-card-actions class="hint-actions app-bottom-actions">
+      <q-card-actions class="hint-actions app-bottom-actions app-stacked-actions">
         <q-btn v-if="!answer && !pending" flat no-caps :label="t('common.retry')" @click="$emit('retry')" />
         <q-btn
 unelevated rounded no-caps size="lg" class="app-action full-width app-mobile-wide"

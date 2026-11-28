@@ -75,7 +75,7 @@ async function submit(): Promise<void> {
       <q-card-section>
         <p v-if="sent" role="status">{{ t('auth.resetEmailSent') }}</p>
         <p v-else-if="resetting && !token" role="alert" class="text-negative">{{ t('auth.invalidReset') }}</p>
-        <q-form v-else class="q-gutter-md" @submit="submit">
+        <q-form v-else class="app-form-stack" @submit="submit">
           <p v-if="error" role="alert" class="text-negative">{{ error }}</p>
           <template v-if="resetting">
             <PasswordInput v-model="password" :label="t('auth.newPassword')" :hint="t('auth.passwordHint')" minlength="12" autocomplete="new-password" />

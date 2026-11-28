@@ -166,7 +166,7 @@ async def test_text_interview_notes_for_russian_and_requests() -> None:
     assert "repeat" in llm.calls[1][-1].content.lower()
 
 
-@pytest.mark.parametrize("minutes", [15, 30, 45])
+@pytest.mark.parametrize("minutes", [5, 15, 30, 45, 60])
 def test_director_is_over_after_the_duration(minutes: int) -> None:
     clock = Clock()
     director = InterviewDirector(_config(duration_min=minutes), clock=clock)
