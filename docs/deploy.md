@@ -22,12 +22,16 @@
 
 Файлы стека лежат в `infra/deploy/`, на сервере — в `/opt/mockint`.
 
+Перед каждым блоком команд указано, где его выполнять: **локально** (в каталоге проекта
+на вашем компьютере) или **на сервере**.
+
 ## Что понадобится
 
-- Сервер на Ubuntu 24.04 с root-доступом по SSH. Минимум 4 vCPU и 8 ГБ RAM: этого хватает
+- Сервер на Ubuntu 24.04 с пользователем, у которого есть sudo (вход под root не нужен).
+  Минимум 4 vCPU и 8 ГБ RAM: этого хватает
   примерно на 2–4 одновременных интервью.
 - Домен с A-записью на IP сервера. Пока домена нет, подойдёт `<ip-через-дефисы>.sslip.io`,
-  например `195-96-156-193.sslip.io`. Это бесплатный DNS, который возвращает IP из имени.
+  например `10-0-0-10.sslip.io` для сервера `10.0.0.10`. Это бесплатный DNS, который возвращает IP из имени.
   Сертификат для такого имени Caddy тоже получит. Без HTTPS браузер не даст доступ к микрофону.
 - Приватный репозиторий на GitHub.
 - Ключи `GROQ_API_KEY` и `NOTISEND_API_KEY`, а также адрес отправителя на домене, подтверждённом в NotiSend.
@@ -46,7 +50,10 @@ Workflow `CI` запускает `make check` на push в `develop` и на pul
 
 ## 2. Ключ для деплоя
 
-На своей машине создайте отдельный ключ, через который GitHub Actions будет заходить на сервер:
+На локальном компьютере (не на сервере), под своим обычным пользователем, создайте отдельный
+ключ, через который GitHub Actions будет заходить на сервер. На сервере ключ будет принадлежать
+пользователю `deploy`, его создаст скрипт на шаге 3. Публичная часть (`.pub`) попадёт на сервер
+на шаге 3, приватная — в секрет GitHub на шаге 5:
 
 ```bash
 ssh-keygen -t ed25519 -N '' -C mockint-deploy -f ~/.ssh/mockint_deploy
@@ -55,28 +62,42 @@ ssh-keygen -t ed25519 -N '' -C mockint-deploy -f ~/.ssh/mockint_deploy
 ## 3. Подготовка сервера
 
 Скрипт ставит Docker, создаёт пользователя `deploy` с этим ключом, настраивает ufw
-(22, 80, 443, 7881/tcp, 7882/udp), UDP-буферы для WebRTC, swap на 4 ГБ и ночной бэкап:
+(SSH, 80, 443, 7881/tcp, 7882/udp), UDP-буферы для WebRTC, swap на 4 ГБ и ночной бэкап.
+Запустите его под своим sudo-пользователем (`admin` и `10.0.0.10` — замените на свои).
+
+**Локально** (скрипт копируется на сервер и там запускается через sudo):
 
 ```bash
-ssh root@195.96.156.193 "bash -s -- '$(cat ~/.ssh/mockint_deploy.pub)'" < infra/deploy/bootstrap.sh
+scp infra/deploy/bootstrap.sh admin@10.0.0.10:/tmp/
+ssh -t admin@10.0.0.10 "sudo bash /tmp/bootstrap.sh '$(cat ~/.ssh/mockint_deploy.pub)'"
 ```
 
-Скрипт можно запускать повторно. Рекомендуется также зайти по своему ключу и отключить
-вход по паролю: `PasswordAuthentication no` в `/etc/ssh/sshd_config`, затем `systemctl reload ssh`.
+`-t` нужен, чтобы sudo мог спросить пароль. Если SSH слушает не 22-й порт, передайте его:
+`sudo SSH_PORT=2222 bash /tmp/bootstrap.sh '...'` (и `scp -P 2222`, `ssh -p 2222`), иначе ufw
+закроет доступ. Скрипт можно запускать повторно. Пользователь `deploy` входит только по ключу
+и не имеет sudo, у него есть лишь доступ к Docker.
 
 ## 4. Настройки на сервере
 
-Скопируйте шаблон и заполните его:
+**Локально** — скопируйте шаблон на сервер и зайдите туда пользователем `deploy`:
 
 ```bash
-scp -i ~/.ssh/mockint_deploy infra/deploy/env.production.example deploy@195.96.156.193:/opt/mockint/.env
-ssh -i ~/.ssh/mockint_deploy deploy@195.96.156.193
-chmod 600 /opt/mockint/.env && nano /opt/mockint/.env
+scp -i ~/.ssh/mockint_deploy infra/deploy/env.production.example deploy@10.0.0.10:/opt/mockint/.env
+ssh -i ~/.ssh/mockint_deploy deploy@10.0.0.10
 ```
+
+**На сервере** (в сессии, открытой предыдущей командой) — закройте файл от чужих глаз и заполните его:
+
+```bash
+chmod 600 /opt/mockint/.env
+nano /opt/mockint/.env
+```
+
+Секреты удобно сгенерировать там же: `openssl rand -hex 32`, по одному на каждую строку из таблицы.
 
 | Переменная | Значение |
 |---|---|
-| `APP_DOMAIN` | Домен без схемы: `mock-interview.online` или `195-96-156-193.sslip.io` |
+| `APP_DOMAIN` | Домен без схемы: `mock-interview.online` или `10-0-0-10.sslip.io` |
 | `APP_URL` | `https://<APP_DOMAIN>` |
 | `LIVEKIT_PUBLIC_URL` | `wss://<APP_DOMAIN>`: сигнализация LiveKit идёт через Caddy по пути `/rtc` |
 | `IMAGE_PREFIX` | `ghcr.io/<owner в нижнем регистре>` |
@@ -92,12 +113,14 @@ chmod 600 /opt/mockint/.env && nano /opt/mockint/.env
 
 | Секрет | Значение |
 |---|---|
-| `DEPLOY_HOST` | `195.96.156.193` |
+| `DEPLOY_HOST` | IP сервера, например `10.0.0.10` |
 | `DEPLOY_USER` | `deploy` |
 | `DEPLOY_SSH_KEY` | Содержимое `~/.ssh/mockint_deploy` (приватный ключ) |
-| `DEPLOY_KNOWN_HOSTS` | Вывод `ssh-keyscan -t ed25519 195.96.156.193` |
+| `DEPLOY_KNOWN_HOSTS` | Вывод `ssh-keyscan -t ed25519 10.0.0.10` (с нестандартным портом: `ssh-keyscan -p 2222 ...`) |
+| `DEPLOY_PORT` | Необязательно: порт SSH, если не 22 |
 
-Отпечаток из `ssh-keyscan` сверьте с отпечатком на сервере: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+`ssh-keyscan` выполняется **локально**. Его отпечаток (`ssh-keyscan -t ed25519 10.0.0.10 | ssh-keygen -lf -`)
+сверьте с отпечатком, который покажет команда **на сервере**: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
 В настройках окружения можно включить **Required reviewers**, тогда каждый деплой будет ждать подтверждения.
 
 Образы в GHCR приватные. Сервер скачивает их с токеном текущего запуска workflow и сразу
@@ -108,11 +131,12 @@ chmod 600 /opt/mockint/.env && nano /opt/mockint/.env
 Откройте **Actions → Deploy → Run workflow**, выберите ветку и оставьте тег пустым.
 Первая сборка занимает около 10 минут, следующие быстрее за счёт кэша.
 
-Проверка:
+Проверка, **локально**:
 
 ```bash
-curl https://<APP_DOMAIN>/api/health                     # {"status":"ok",...}
-ssh deploy@<ip> 'cd /opt/mockint && docker compose ps'   # все сервисы Up, api/agent/postgres healthy
+curl https://<APP_DOMAIN>/api/health    # {"status":"ok",...}
+ssh -i ~/.ssh/mockint_deploy deploy@10.0.0.10 'cd /opt/mockint && docker compose ps'
+# все сервисы Up, api, agent и postgres — healthy
 ```
 
 Откройте `https://<APP_DOMAIN>`, зарегистрируйтесь с адресом из `AUTH_ALLOWED_EMAILS`,
@@ -120,7 +144,12 @@ ssh deploy@<ip> 'cd /opt/mockint && docker compose ps'   # все сервисы
 
 ## Эксплуатация
 
-Все команды выполняются на сервере в `/opt/mockint`.
+Все команды выполняются **на сервере** под пользователем `deploy` из каталога `/opt/mockint`:
+
+```bash
+ssh -i ~/.ssh/mockint_deploy deploy@10.0.0.10    # локально
+cd /opt/mockint                                  # на сервере
+```
 
 | Задача | Команда |
 |---|---|
@@ -139,13 +168,13 @@ ssh deploy@<ip> 'cd /opt/mockint && docker compose ps'   # все сервисы
 
 `backup.sh` запускается по cron в 03:30. Он сохраняет дамп БД (`db-*.dump`) и архив аудио
 (`blobs-*.tar.gz`) в `/opt/mockint/backups` и хранит их 14 дней (`KEEP_DAYS`). Копию стоит держать
-вне сервера, например забирать её на свою машину:
+вне сервера. **Локально** — забрать копию на свой компьютер:
 
 ```bash
-rsync -av -e "ssh -i ~/.ssh/mockint_deploy" deploy@<ip>:/opt/mockint/backups/ ~/mockint-backups/
+rsync -av -e "ssh -i ~/.ssh/mockint_deploy" deploy@10.0.0.10:/opt/mockint/backups/ ~/mockint-backups/
 ```
 
-Восстановление:
+Восстановление, **на сервере** в `/opt/mockint`:
 
 ```bash
 docker compose stop api worker agent

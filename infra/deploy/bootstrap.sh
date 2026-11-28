@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# One-time preparation of a fresh Ubuntu 24.04 server, run as root:
-#   ssh root@<ip> 'bash -s' < infra/deploy/bootstrap.sh "<public ssh key for GitHub Actions>"
+# One-time preparation of a fresh Ubuntu 24.04 server, run with sudo (docs/deploy.md):
+#   scp infra/deploy/bootstrap.sh admin@<ip>:/tmp/
+#   ssh -t admin@<ip> "sudo bash /tmp/bootstrap.sh '<public ssh key for GitHub Actions>'"
+# SSH_PORT=<port> keeps a non-standard SSH port open in ufw.
 # Installs Docker, creates the `deploy` user, opens the firewall and schedules backups.
 set -euo pipefail
 
 DEPLOY_KEY="${1:?usage: bootstrap.sh \"<ssh public key for deploys>\"}"
 APP_DIR=/opt/mockint
+SSH_PORT="${SSH_PORT:-22}"
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
@@ -27,7 +31,7 @@ install -d -m 750 -o deploy -g deploy "$APP_DIR"
 
 # Firewall: SSH, HTTP(S) for Caddy, LiveKit media. Docker publishes its ports past ufw anyway,
 # so nothing else is published in compose.yml (Postgres and the API stay internal).
-ufw allow OpenSSH
+ufw allow "${SSH_PORT}/tcp"
 ufw allow 80/tcp
 ufw allow 443/tcp
 ufw allow 443/udp
