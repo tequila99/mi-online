@@ -2,6 +2,8 @@
 
 The LLM leads the conversation *inside* a stage; stage changes belong to this module
 and are driven by the clock only. Stages run in a fixed order and never go back.
+The candidate-questions stage is never skipped: it lasts until the interviewer has spoken
+in it, so a candidate always gets the chance to ask before the goodbye.
 """
 
 from collections.abc import Callable
@@ -63,6 +65,7 @@ class StageMachine:
         self._t0: float | None = None
         self._starts = stage_starts(duration_s)
         self._stage: InterviewStage | None = None
+        self._questions_invited = False
 
     @property
     def stage(self) -> InterviewStage:
@@ -86,6 +89,11 @@ class StageMachine:
         self._stage = STAGE_ORDER[0]
         return StageChange(None, self._stage, "timer", 0.0)
 
+    def note_interviewer_spoke(self) -> None:
+        """The interviewer said something; in the candidate-questions stage that is the invite."""
+        if self._stage is InterviewStage.CANDIDATE_QUESTIONS:
+            self._questions_invited = True
+
     def tick(self) -> StageChange | None:
         """Move to the stage the clock calls for. A long gap skips stages in one change."""
         if self._stage is None:
@@ -95,6 +103,9 @@ class StageMachine:
             (s for s in STAGE_ORDER if self._starts[s] <= elapsed),
             key=STAGE_ORDER.index,
         )
+        if target is InterviewStage.WRAP_UP and not self._questions_invited:
+            # Never jump over the candidate's questions, and do not leave them before the invite.
+            target = InterviewStage.CANDIDATE_QUESTIONS
         if STAGE_ORDER.index(target) <= STAGE_ORDER.index(self._stage):
             return None
         change = StageChange(self._stage, target, "timer", elapsed)

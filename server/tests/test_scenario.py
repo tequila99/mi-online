@@ -67,7 +67,7 @@ def test_long_gap_skips_stages_in_one_change() -> None:
     clock.now += 15 * 60 - 30
     change = machine.tick()
     assert change is not None
-    assert (change.from_stage, change.to_stage) == (S.SMALL_TALK, S.WRAP_UP)
+    assert (change.from_stage, change.to_stage) == (S.SMALL_TALK, S.CANDIDATE_QUESTIONS)
     assert not machine.is_over
     clock.now += 31
     assert machine.is_over
@@ -97,3 +97,30 @@ def test_non_positive_duration_is_rejected() -> None:
 )
 def test_russian_detection(text: str, language: str | None, expected: bool) -> None:
     assert is_russian(text, language) is expected
+
+
+def test_candidate_questions_are_held_until_the_interviewer_invites() -> None:
+    clock = Clock()
+    machine = StageMachine(15 * 60, clock)
+    machine.start()
+    clock.now += 15 * 60 - 30  # inside the wrap-up window
+    machine.tick()
+    assert machine.stage is S.CANDIDATE_QUESTIONS
+    assert machine.tick() is None
+    assert machine.stage is S.CANDIDATE_QUESTIONS
+
+    machine.note_interviewer_spoke()
+    change = machine.tick()
+    assert change is not None
+    assert (change.from_stage, change.to_stage) == (S.CANDIDATE_QUESTIONS, S.WRAP_UP)
+
+
+def test_interviewer_speech_before_candidate_questions_does_not_count() -> None:
+    clock = Clock()
+    machine = StageMachine(15 * 60, clock)
+    machine.start()
+    machine.note_interviewer_spoke()
+    clock.now += 15 * 60 - 30
+    machine.tick()
+    assert machine.tick() is None
+    assert machine.stage is S.CANDIDATE_QUESTIONS

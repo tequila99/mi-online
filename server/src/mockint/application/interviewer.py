@@ -36,8 +36,9 @@ STAGE_GUIDE: dict[InterviewStage, str] = {
         "that probe understanding. Do not reveal correct answers or grade the candidate."
     ),
     InterviewStage.CANDIDATE_QUESTIONS: (
-        "Stage: candidate questions. Invite the candidate to ask about the team, the work or "
-        "the company, and answer briefly and plausibly as an interviewer would."
+        "Stage: candidate questions. Stop the technical questions now: briefly react to the "
+        "last answer, then invite the candidate to ask about the team, the work or the company. "
+        "Do not say goodbye yet; answer briefly and plausibly as an interviewer would."
     ),
     InterviewStage.WRAP_UP: (
         "Stage: wrap-up. The interview is about to end. Do not start new topics. Thank the "

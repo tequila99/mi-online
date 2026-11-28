@@ -62,6 +62,7 @@ class InterviewDirector:
     def note_asked(self, interviewer_text: str) -> None:
         """Remember what the interviewer said, so the question bank can avoid repeats."""
         self._asked.append(interviewer_text)
+        self._machine.note_interviewer_spoke()
 
     async def instructions(self) -> str:
         suggestions: list[str] = []
