@@ -1,7 +1,8 @@
 # Деплой
 
 Весь сервис работает на одном сервере под docker compose. Образы собирает GitHub Actions
-и публикует в GitHub Container Registry (GHCR). Пока деплой запускается только вручную.
+и публикует в GitHub Container Registry (GHCR). После слияния релизного ПР продакшен
+обновляется вручную из `main`. Из этой же ветки можно повторить деплой или откатить образы.
 
 ```
 браузер ──HTTPS 443──> Caddy ──/api──> api ──> Postgres
@@ -38,15 +39,36 @@
 
 ## 1. Репозиторий на GitHub
 
-```bash
-git remote add origin git@github.com:<owner>/mock-interviews-service.git
-git push -u origin main develop
-```
+На GitHub Free для приватного репозитория GitHub может сохранить ruleset, но прямые
+пуши останутся доступны. Пока действует это ограничение, используйте ПР для обеих веток.
+Шаги 2–3 включают серверную защиту, когда она станет доступна.
 
-Workflow `CI` запускает `make check` на push в `develop` и на pull request. Workflow `Deploy`
-запускается вручную (**Actions → Deploy → Run workflow**) для выбранной ветки: проверки,
-сборка трёх образов, выкладка на сервер. Автоматический деплой при push в `main` отключён
-на время отладки; чтобы вернуть его, добавьте в `on:` блок `push: { branches: [main] }`.
+1. Оставьте `develop` веткой по умолчанию в **Settings → General → Default branch**.
+   Если `main` ещё нет, создайте её в **Code → Branches → New branch** из стабильного
+   коммита `develop` до слияния ПР с этой настройкой. Если `main` уже есть, используйте её.
+2. В **Settings → Rules → Rulesets → New branch ruleset** создайте активный ruleset
+   для двух веток с точными именами `main` и `develop`. Оставьте **Bypass list** пустым,
+   включая администраторов, приложения и ботов. Включите **Require a pull request before merging**,
+   **Block force pushes** и **Restrict deletions**. Число обязательных approvals можно
+   оставить равным 0 для работы в одиночку. Оставьте **Restrict updates** выключенным,
+   чтобы GitHub мог обновлять ветки через слияние ПР.
+   [Создание ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository).
+3. Откройте ПР с этими изменениями в `develop` и дождитесь проверок. Затем в ruleset
+   включите **Require status checks to pass** и добавьте проверки **CI / check**
+   и **Branch guard / guard**. В списке GitHub они могут отображаться по именам jobs
+   (`check` и `guard`). Выберите GitHub Actions как источник, если GitHub предлагает выбор.
+   Claude-ревью запускается по метке `claude-review`, поэтому его не добавляйте в обязательные проверки.
+4. В **Settings → General → Pull Requests** включите **Allow merge commits**.
+   Если ruleset требует линейную историю, снимите это требование для `main`, чтобы релизные
+   ПР можно было сливать merge-коммитом и сохранять общую историю с `develop`.
+
+Рабочие ветки `feature/<issue>-<slug>`, `fix/<issue>-<slug>` и `chore/<issue>-<slug>`
+вливаются через ПР в `develop`. Заголовок такого ПР начинается с `[#<issue>]`,
+номер совпадает с номером в ветке. CI запускает `make check`.
+
+Для релиза откройте ПР из `develop` этого репозитория в `main` с заголовком вида
+`v1.2.3`. После проверок выберите **Create a merge commit**. Перед первым деплоем настройте
+сервер и окружение `production` по шагам 2–5.
 
 ## 2. Ключ для деплоя
 
@@ -110,7 +132,12 @@ nano /opt/mockint/.env
 
 ## 5. Секреты в GitHub
 
-В репозитории откройте **Settings → Environments**, создайте окружение `production` и добавьте секреты:
+В **Settings → Environments** создайте или откройте `production`. В **Deployment branches and tags**
+выберите **Selected branches and tags**, добавьте правило типа **Branch** с точным именем `main`.
+Добавьте секреты в это окружение. Для приватного репозитория настройки окружения и ограничения веток
+доступны на GitHub Pro, Team и Enterprise. Если окружение недоступно, отложите запуск
+этого workflow до настройки `production` и его секретов.
+[Настройка окружений GitHub](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
 
 | Секрет | Значение |
 |---|---|
@@ -122,14 +149,14 @@ nano /opt/mockint/.env
 
 `ssh-keyscan` выполняется **локально**. Его отпечаток (`ssh-keyscan -t ed25519 10.0.0.10 | ssh-keygen -lf -`)
 сверьте с отпечатком, который покажет команда **на сервере**: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
-В настройках окружения можно включить **Required reviewers**, тогда каждый деплой будет ждать подтверждения.
 
 Образы в GHCR приватные. Сервер скачивает их с токеном текущего запуска workflow и сразу
 выходит из реестра, поэтому постоянный токен на сервере не хранится.
 
 ## 6. Первый деплой
 
-Откройте **Actions → Deploy → Run workflow**, выберите ветку и оставьте тег пустым.
+После слияния релизного ПР откройте **Actions → Deploy → Run workflow**,
+выберите `main` и оставьте поле `tag` пустым.
 Первая сборка занимает около 10 минут, следующие быстрее за счёт кэша.
 
 Проверка, **локально**:
@@ -157,7 +184,7 @@ cd /opt/mockint                                  # на сервере
 | Статус | `docker compose ps` |
 | Логи | `docker compose logs -f --tail=200 api agent` |
 | Изменить настройки, например список адресов | Отредактировать `.env`, затем `docker compose up -d`: пересоздаются только затронутые сервисы |
-| Откатить версию | **Actions → Deploy → Run workflow** с тегом (SHA коммита) или `./deploy.sh <sha>` на сервере |
+| Откатить версию | **Actions → Deploy → Run workflow → main** с SHA предыдущей выложенной версии или `./deploy.sh <sha>` на сервере |
 | Перезапустить сервис | `docker compose restart api` |
 | Ручной бэкап | `./backup.sh` |
 
