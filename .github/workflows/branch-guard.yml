@@ -1,0 +1,49 @@
+name: Branch guard
+
+on:
+  pull_request:
+    branches: [main, develop]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate branch and PR title
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          HEAD: ${{ github.head_ref }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ "$BASE" == main ]]; then
+            if [[ "$HEAD" != develop || "$HEAD_REPO" != "$REPO" ]]; then
+              echo "::error::PRs into main must come from this repository's develop branch."
+              exit 1
+            fi
+
+            if [[ ! "$TITLE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Use a release version such as v1.2.3 as the PR title."
+              exit 1
+            fi
+            exit 0
+          fi
+
+          if [[ ! "$HEAD" =~ ^(feature|fix|chore)/([0-9]+)-[a-z0-9-]+$ ]]; then
+            echo "::error::Use feature|fix|chore/<issue>-<slug> for the source branch."
+            exit 1
+          fi
+          branch_issue="${BASH_REMATCH[2]}"
+
+          if [[ ! "$TITLE" =~ ^\[#([0-9]+)\][[:blank:]]+[^[:space:]].*$ ]]; then
+            echo "::error::Use '[#<issue>] <name>' for the PR title."
+            exit 1
+          fi
+
+          if [[ "${BASH_REMATCH[1]}" != "$branch_issue" ]]; then
+            echo "::error::The issue number in the PR title must match the source branch."
+            exit 1
+          fi

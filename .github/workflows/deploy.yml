@@ -1,5 +1,4 @@
-# Manual only for now: checks, three images to GHCR, rollout on the server over SSH (docs/deploy.md).
-# Runs for the branch picked in the Actions UI; a tag redeploys already built images (rollback).
+# Manually build and deploy from main, or redeploy an existing image tag.
 name: Deploy
 
 on:
@@ -16,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    if: inputs.tag == ''
+    if: github.ref == 'refs/heads/main' && inputs.tag == ''
     uses: ./.github/workflows/ci.yml
 
   build:
@@ -61,7 +60,10 @@ jobs:
   deploy:
     needs: build
     # Runs after a build, or alone for a manual redeploy of an existing tag.
-    if: always() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.tag != ''))
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.build.result == 'success' ||
+        (needs.build.result == 'skipped' && inputs.tag != ''))
     runs-on: ubuntu-24.04
     environment: production
     permissions:
