@@ -277,10 +277,11 @@ async def test_named_practice_session_and_private_hint(env: Env) -> None:
         )
         assert (await client.post(path + "/hint")).status_code == 409
         manual = await client.post(
-            "/api/sessions", json={"config": {**CONFIG, "title": " Custom ", "duration_min": 40}}
+            "/api/sessions", json={"config": {**CONFIG, "title": " Custom ", "duration_min": 60}}
         )
         assert manual.status_code == 201
         assert manual.json()["config"]["title"] == "Custom"
+        assert manual.json()["config"]["duration_min"] == 60
         assert (
             await client.post(f"/api/sessions/{manual.json()['session_id']}/hint")
         ).status_code == 403

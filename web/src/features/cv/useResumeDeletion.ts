@@ -15,6 +15,7 @@ export function useResumeDeletion(onDeleted: (id: string) => void) {
     if (deleting.value) return
     deleting.value = cv.cv_id
     quasar.dialog({
+      class: 'app-confirm-dialog',
       title: i18n.global.t('resumes.confirmDelete'),
       message: cv.title,
       cancel: { label: i18n.global.t('common.cancel'), flat: true, noCaps: true },

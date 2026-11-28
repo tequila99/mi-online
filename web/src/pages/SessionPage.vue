@@ -181,6 +181,7 @@ async function ask(kind: 'repeat'): Promise<void> {
 
 function confirmEnd(): void {
   $q.dialog({
+    class: 'app-confirm-dialog',
     title: t('session.endQuestion'),
     message: t('session.endHint'),
     cancel: { label: t('session.continue'), flat: true, noCaps: true },

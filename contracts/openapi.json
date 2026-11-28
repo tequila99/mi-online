@@ -1720,7 +1720,7 @@
         "description": "Interview settings as accepted from the client, frozen at session start.",
         "properties": {
           "duration_min": {
-            "maximum": 45.0,
+            "maximum": 60.0,
             "minimum": 5.0,
             "multipleOf": 5.0,
             "title": "Duration Min",

@@ -193,6 +193,19 @@ body.body--dark .app-action {
   &--pronunciation { background: rgba(120, 120, 120, 0.15); text-decoration-color: #777; }
 }
 
+// Gap-based form spacing avoids adding horizontal margins to full-width controls.
+.app-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.app-form-stack > * {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 // Consistent mobile primary actions: full available width and 24px edge gutters.
 @media (max-width: 599px) {
   .app-mobile-wide {
@@ -201,6 +214,22 @@ body.body--dark .app-action {
   }
   .q-card__actions.app-bottom-actions {
     padding-inline: 24px;
+  }
+  .q-card__actions.app-stacked-actions,
+  .app-confirm-dialog .q-card__actions {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  // Quasar's dialog plugin renders Cancel before OK; keep the primary action on top.
+  .app-confirm-dialog .q-card__actions {
+    flex-direction: column-reverse;
+  }
+  .q-card__actions.app-stacked-actions > .q-btn,
+  .app-confirm-dialog .q-card__actions > .q-btn {
+    width: 100%;
+    min-height: 48px;
+    margin: 0;
   }
   .app-bottom-actions > .app-mobile-wide {
     margin-inline: 0;

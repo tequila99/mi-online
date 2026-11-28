@@ -56,7 +56,7 @@ async function upload(): Promise<void> {
         <q-card-section>
           <h2 id="cv-upload-title" class="text-h6 q-my-none">{{ t('resumes.add') }}</h2>
         </q-card-section>
-        <q-card-section class="q-gutter-md q-pt-none">
+        <q-card-section class="app-form-stack q-pt-none">
           <q-file
             v-model="file"
             outlined
@@ -78,9 +78,9 @@ async function upload(): Promise<void> {
           />
           <p v-if="error" class="text-negative q-mb-none" role="alert">{{ error }}</p>
         </q-card-section>
-        <q-card-actions align="right" class="app-bottom-actions">
-          <q-btn flat no-caps :label="t('common.cancel')" :disable="busy" @click="open = false" />
+        <q-card-actions align="right" class="app-bottom-actions app-stacked-actions">
           <q-btn unelevated no-caps class="app-action app-mobile-wide" type="submit" :label="t('common.upload')" :disable="!file" :loading="busy" />
+          <q-btn flat no-caps :label="t('common.cancel')" :disable="busy" @click="open = false" />
         </q-card-actions>
       </q-form>
     </q-card>
