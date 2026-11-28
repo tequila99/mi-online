@@ -64,9 +64,10 @@ async def test_repeat_logs_the_request_and_asks_the_interviewer_to_repeat(h: Har
     assert [e.payload.kind for e in requests] == ["repeat"]
 
 
-async def test_simplify_asks_for_simpler_words(h: Harness) -> None:
-    await h.controls.request("candidate", '{"kind": "simplify"}')
-    assert "simpler" in h.replies[0]
+async def test_removed_simplify_command_is_refused(h: Harness) -> None:
+    with pytest.raises(ControlError, match="unknown request"):
+        await h.controls.request("candidate", '{"kind": "simplify"}')
+    assert h.replies == []
 
 
 @pytest.mark.parametrize("payload", ["", "not json", "{}", '{"kind": "explode"}', '{"kind": 1}'])

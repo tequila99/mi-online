@@ -1,4 +1,4 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from mockint.application.interview_assistant import (
     HintDisabledError,
@@ -6,6 +6,7 @@ from mockint.application.interview_assistant import (
     InterviewAssistant,
 )
 from mockint.application.session_naming import room_name
+from mockint.application.voices import pick_voice
 from mockint.domain.cv import CVProfile
 from mockint.domain.events import AgentTurnEvent, StoredEvent, UserTurnEvent
 from mockint.domain.records import SessionRecord, SessionStatus
@@ -41,7 +42,13 @@ class SessionService:
         """Freeze the config as a snapshot (plan S3); the CV must belong to the user."""
         if cv_id is not None and await self._cvs.get(user_id, cv_id) is None:
             raise CVNotFoundError(str(cv_id))
-        named = await self._assistant.name(config)
+        previous = await self._sessions.list_recent(user_id, limit=12)
+        # The voice is never the client's choice: it varies between interviews.
+        voice = pick_voice(str(uuid4()), [record.config.interviewer_voice for record in previous])
+        named = await self._assistant.name(
+            config.model_copy(update={"interviewer_voice": voice}),
+            recent=[record.config.scenario for record in previous if record.config.scenario],
+        )
         return await self._sessions.create(user_id, named.snapshot(), cv_id)
 
     async def get(self, user_id: UUID, session_id: UUID) -> SessionRecord:
@@ -49,6 +56,13 @@ class SessionService:
         if record is None:
             raise SessionNotFoundError(str(session_id))
         return record
+
+    async def delete(self, user_id: UUID, session_id: UUID) -> bool:
+        try:
+            deleted = await self._sessions.delete(user_id, session_id)
+        except ValueError as exc:
+            raise SessionClosedError(str(exc)) from exc
+        return deleted
 
     async def list_recent(self, user_id: UUID, *, limit: int, offset: int) -> list[SessionRecord]:
         return await self._sessions.list_recent(user_id, limit=limit, offset=offset)

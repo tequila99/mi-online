@@ -22,6 +22,7 @@ h6,
 }
 
 body {
+  --app-header-height: 61px;
   --app-bg: #f2f6f4;
   --app-surface: #fff;
   --app-border: #d4e1da;
@@ -69,7 +70,7 @@ body.body--dark {
 }
 
 .app-toolbar {
-  min-height: 60px;
+  min-height: calc(var(--app-header-height) - 1px);
   gap: 8px;
 }
 
@@ -188,4 +189,18 @@ body.body--dark .app-action {
   &--fluency { background: rgba(38, 166, 154, 0.16); text-decoration-color: #26a69a; }
   &--terminology { background: rgba(63, 81, 181, 0.15); text-decoration-color: #3f51b5; }
   &--pronunciation { background: rgba(120, 120, 120, 0.15); text-decoration-color: #777; }
+}
+
+// Consistent mobile primary actions: full available width and 24px edge gutters.
+@media (max-width: 599px) {
+  .app-mobile-wide {
+    width: 100%;
+    min-height: 52px;
+  }
+  .q-card__actions.app-bottom-actions {
+    padding-inline: 24px;
+  }
+  .app-bottom-actions > .app-mobile-wide {
+    margin-inline: 0;
+  }
 }

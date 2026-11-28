@@ -16,7 +16,7 @@ export function upsertCaption(list: readonly Caption[], incoming: Caption, max =
   return next.slice(-max)
 }
 
-export type RequestKind = 'repeat' | 'simplify'
+export type RequestKind = 'repeat'
 
 /** The payload of the RPC the agent understands (see mockint.agent.controls). */
 export function requestPayload(kind: RequestKind): string {

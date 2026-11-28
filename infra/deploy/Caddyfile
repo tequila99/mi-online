@@ -1,0 +1,30 @@
+# Caddy obtains and renews the certificate for APP_DOMAIN itself (ports 80 and 443 must be open).
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), geolocation=(), microphone=(self)"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	# LiveKit signalling over WebSocket: the client opens <LIVEKIT_PUBLIC_URL>/rtc...
+	handle /rtc* {
+		reverse_proxy livekit:7880
+	}
+
+	handle {
+		root * /srv
+		# Hashed bundles never change; index.html must always be fresh.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header /index.html Cache-Control "no-cache"
+		file_server
+	}
+}

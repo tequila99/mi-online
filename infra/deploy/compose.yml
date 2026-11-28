@@ -1,0 +1,102 @@
+# Production stack on one server (docs/deploy.md). Lives in /opt/mockint next to .env.
+# Images come from GHCR; IMAGE_PREFIX and IMAGE_TAG are set in .env (deploy.sh updates the tag).
+name: mockint
+
+x-app: &app
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-mockint}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mockint}
+    LIVEKIT_URL: http://livekit:7880
+    BLOB_ROOT: /data/blobs
+  volumes:
+    - blobs:/data/blobs
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options: { max-size: 20m, max-file: "5" }
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mockint}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-mockint}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    command: ["--config", "/etc/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET}"
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    # Signalling (7880) goes through Caddy at /rtc; only the media ports are public.
+    ports:
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+    restart: unless-stopped
+    logging: *logging
+
+  api:
+    <<: *app
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}/mockint-api:${IMAGE_TAG:-latest}
+    # Migrations first: the schema must match the code before the API takes requests.
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn --factory mockint.bootstrap.api_app:create_app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}/mockint-api:${IMAGE_TAG:-latest}
+    command: ["mockint-worker"]
+    # The image's check probes the API port; the worker serves no HTTP.
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy  # the api applies the migrations on start
+
+  agent:
+    <<: *app
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}/mockint-agent:${IMAGE_TAG:-latest}
+    # A running interview finishes before the container is replaced.
+    stop_grace_period: 30m
+    depends_on:
+      api:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+
+  caddy:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}/mockint-web:${IMAGE_TAG:-latest}
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  pgdata:
+  blobs:
+  caddy-data:
+  caddy-config:

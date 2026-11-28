@@ -9,11 +9,23 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import String, cast, delete, func, or_, select, true, tuple_
+from sqlalchemy import (
+    SQLColumnExpression,
+    String,
+    cast,
+    delete,
+    func,
+    or_,
+    select,
+    true,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
+from sqlalchemy.sql.selectable import Exists
 
 from mockint.adapters.postgres import tables as t
 from mockint.domain.common import utc_now
@@ -64,7 +76,7 @@ class PostgresCVRepository:
         async with self._factory() as db:
             rows = await db.execute(
                 select(t.CVRow.id, t.CVRow.filename, t.CVRow.title)
-                .where(t.CVRow.user_id == user_id)
+                .where(t.CVRow.user_id == user_id, t.CVRow.deleted_at.is_(None))
                 .order_by(t.CVRow.created_at.desc(), t.CVRow.id)
             )
             return [(row.id, row.filename, row.title or row.filename) for row in rows]
@@ -85,13 +97,13 @@ class PostgresCVRepository:
             row.tags = tags
             return _cv(row)
 
-    async def delete(self, user_id: UUID, cv_id: UUID) -> str | None:
+    async def delete(self, user_id: UUID, cv_id: UUID) -> bool:
         async with self._factory.begin() as db:
             row = await _owned(db, t.CVRow, user_id, cv_id, for_update=True)
             if row is None:
-                return None
-            await db.delete(row)
-            return row.blob_key
+                return False
+            row.deleted_at = utc_now()
+            return True
 
     async def update_parsed(
         self, user_id: UUID, cv_id: UUID, *, text: str | None, profile: dict[str, Any] | None
@@ -131,10 +143,31 @@ class PostgresSessionRepository:
             row = await _owned(db, t.SessionRow, user_id, session_id)
             return _session(row) if row else None
 
+    async def delete(self, user_id: UUID, session_id: UUID) -> bool:
+        async with self._factory.begin() as db:
+            row = await _owned(db, t.SessionRow, user_id, session_id, for_update=True)
+            if row is None:
+                return False
+            if row.status == SessionStatus.ACTIVE:
+                raise ValueError("Cannot delete an active interview")
+            now = utc_now()
+            row.deleted_at = now
+            await db.execute(
+                update(t.ReportRow)
+                .where(
+                    t.ReportRow.session_id == session_id,
+                    t.ReportRow.user_id == user_id,
+                    t.ReportRow.deleted_at.is_(None),
+                )
+                .values(deleted_at=now)
+            )
+            await _deactivate_jobs(db, user_id, session_id, now)
+            return True
+
     async def get_for_agent(self, session_id: UUID) -> SessionRecord | None:
         async with self._factory() as session:
             row = await session.get(t.SessionRow, session_id)
-            return _session(row) if row else None
+            return _session(row) if row and row.deleted_at is None else None
 
     async def list_recent(
         self, user_id: UUID, *, limit: int = 50, offset: int = 0
@@ -142,7 +175,7 @@ class PostgresSessionRepository:
         async with self._factory() as db:
             rows = await db.scalars(
                 select(t.SessionRow)
-                .where(t.SessionRow.user_id == user_id)
+                .where(t.SessionRow.user_id == user_id, t.SessionRow.deleted_at.is_(None))
                 .order_by(t.SessionRow.created_at.desc(), t.SessionRow.id)
                 .limit(limit)
                 .offset(offset)
@@ -170,10 +203,16 @@ class PostgresSessionRepository:
         )
         query = (
             select(session, report.status, latest.c.language, latest.c.technical)
-            .outerjoin(report, (report.session_id == session.id) & (report.user_id == user_id))
+            .outerjoin(
+                report,
+                (report.session_id == session.id)
+                & (report.user_id == user_id)
+                & report.deleted_at.is_(None),
+            )
             .outerjoin(latest, true())
             .where(
                 session.user_id == user_id,
+                session.deleted_at.is_(None),
                 session.status.in_([SessionStatus.COMPLETED, SessionStatus.INTERRUPTED]),
                 session.started_at.is_not(None),
             )
@@ -219,7 +258,7 @@ class PostgresSessionRepository:
         async with self._factory() as db:
             rows = await db.scalars(
                 select(t.SessionRow)
-                .where(t.SessionRow.status == status)
+                .where(t.SessionRow.status == status, t.SessionRow.deleted_at.is_(None))
                 .order_by(t.SessionRow.created_at, t.SessionRow.id)
                 .limit(limit)
             )
@@ -268,7 +307,11 @@ class PostgresTurnRepository:
         async with self._factory() as db:
             rows = await db.scalars(
                 select(t.TurnRow)
-                .where(t.TurnRow.user_id == user_id, t.TurnRow.session_id == session_id)
+                .where(
+                    t.TurnRow.user_id == user_id,
+                    t.TurnRow.session_id == session_id,
+                    _visible_session(user_id, session_id),
+                )
                 .order_by(t.TurnRow.seq)
             )
             return [_turn(r) for r in rows]
@@ -280,6 +323,8 @@ class PostgresReportRepository:
 
     async def get_or_create(self, user_id: UUID, session_id: UUID) -> ReportRecord:
         async with self._factory.begin() as db:
+            if not await _owned(db, t.SessionRow, user_id, session_id, for_update=True):
+                raise KeyError(session_id)
             await db.execute(
                 insert(t.ReportRow)
                 .values(
@@ -292,7 +337,8 @@ class PostgresReportRepository:
                 .on_conflict_do_nothing(index_elements=["session_id"])
             )
             row = await _report_row(db, user_id, session_id)
-            assert row is not None
+            if row is None:
+                raise KeyError(session_id)
             return _report(row)
 
     async def get(self, user_id: UUID, session_id: UUID) -> ReportRecord | None:
@@ -300,13 +346,28 @@ class PostgresReportRepository:
             row = await _report_row(db, user_id, session_id)
             return _report(row) if row else None
 
+    async def delete(self, user_id: UUID, session_id: UUID) -> bool:
+        async with self._factory.begin() as db:
+            if not await _owned(db, t.SessionRow, user_id, session_id, for_update=True):
+                return False
+            row = await _report_row(db, user_id, session_id, for_update=True)
+            if row is None:
+                return False
+            row.deleted_at = utc_now()
+            await _deactivate_jobs(db, user_id, session_id, row.deleted_at)
+            return True
+
     async def list_recent(
         self, user_id: UUID, *, limit: int = 50, offset: int = 0
     ) -> list[ReportRecord]:
         async with self._factory() as db:
             rows = await db.scalars(
                 select(t.ReportRow)
-                .where(t.ReportRow.user_id == user_id)
+                .where(
+                    t.ReportRow.user_id == user_id,
+                    t.ReportRow.deleted_at.is_(None),
+                    _visible_session(user_id, t.ReportRow.session_id),
+                )
                 .order_by(t.ReportRow.created_at.desc(), t.ReportRow.id)
                 .limit(limit)
                 .offset(offset)
@@ -364,7 +425,12 @@ class PostgresReportRepository:
             row = await db.scalar(
                 select(t.ReportVersionRow)
                 .join(t.ReportRow, t.ReportRow.id == t.ReportVersionRow.report_id)
-                .where(t.ReportRow.user_id == user_id, t.ReportRow.session_id == session_id)
+                .where(
+                    t.ReportRow.user_id == user_id,
+                    t.ReportRow.session_id == session_id,
+                    t.ReportRow.deleted_at.is_(None),
+                    _visible_session(user_id, session_id),
+                )
                 .order_by(t.ReportVersionRow.version.desc())
                 .limit(1)
             )
@@ -375,7 +441,12 @@ class PostgresReportRepository:
             rows = await db.scalars(
                 select(t.ReportVersionRow)
                 .join(t.ReportRow, t.ReportRow.id == t.ReportVersionRow.report_id)
-                .where(t.ReportRow.user_id == user_id, t.ReportRow.session_id == session_id)
+                .where(
+                    t.ReportRow.user_id == user_id,
+                    t.ReportRow.session_id == session_id,
+                    t.ReportRow.deleted_at.is_(None),
+                    _visible_session(user_id, session_id),
+                )
                 .order_by(t.ReportVersionRow.version)
             )
             return [_report_version(r) for r in rows]
@@ -393,6 +464,8 @@ class PostgresLevelHistoryRepository:
         self, user_id: UUID, session_id: UUID, entries: Sequence[LevelHistoryRecord]
     ) -> None:
         async with self._factory.begin() as db:
+            if await _report_row(db, user_id, session_id, for_update=True) is None:
+                return
             await db.execute(
                 delete(t.LevelHistoryRow).where(
                     t.LevelHistoryRow.user_id == user_id,
@@ -404,7 +477,17 @@ class PostgresLevelHistoryRepository:
     async def list_for_user(
         self, user_id: UUID, *, kind: str | None = None, since: datetime | None = None
     ) -> list[LevelHistoryRecord]:
-        stmt = select(t.LevelHistoryRow).where(t.LevelHistoryRow.user_id == user_id)
+        stmt = select(t.LevelHistoryRow).where(
+            t.LevelHistoryRow.user_id == user_id,
+            _visible_session(user_id, t.LevelHistoryRow.session_id),
+            ~select(t.ReportRow.id)
+            .where(
+                t.ReportRow.session_id == t.LevelHistoryRow.session_id,
+                t.ReportRow.user_id == user_id,
+                t.ReportRow.deleted_at.is_not(None),
+            )
+            .exists(),
+        )
         if kind is not None:
             stmt = stmt.where(t.LevelHistoryRow.kind == kind)
         if since is not None:
@@ -419,10 +502,38 @@ class PostgresLevelHistoryRepository:
 # --- helpers ----------------------------------------------------------------
 
 
+def _visible_session(user_id: UUID, session_id: UUID | SQLColumnExpression[UUID]) -> Exists:
+    return (
+        select(t.SessionRow.id)
+        .where(
+            t.SessionRow.id == session_id,
+            t.SessionRow.user_id == user_id,
+            t.SessionRow.deleted_at.is_(None),
+        )
+        .exists()
+    )
+
+
+async def _deactivate_jobs(
+    db: AsyncSession, user_id: UUID, session_id: UUID, deleted_at: datetime
+) -> None:
+    await db.execute(
+        update(t.JobRow)
+        .where(
+            t.JobRow.user_id == user_id,
+            t.JobRow.payload["session_id"].astext == str(session_id),
+            t.JobRow.deleted_at.is_(None),
+        )
+        .values(deleted_at=deleted_at)
+    )
+
+
 async def _owned[R: t.Base](
     db: AsyncSession, model: type[R], user_id: UUID, row_id: UUID, *, for_update: bool = False
 ) -> R | None:
     stmt = select(model).where(model.id == row_id, model.user_id == user_id)  # type: ignore[attr-defined]
+    if model in (t.CVRow, t.SessionRow):
+        stmt = stmt.where(model.deleted_at.is_(None))  # type: ignore[attr-defined]
     if for_update:
         stmt = stmt.with_for_update()
     return await db.scalar(stmt)
@@ -432,7 +543,10 @@ async def _report_row(
     db: AsyncSession, user_id: UUID, session_id: UUID, *, for_update: bool = False
 ) -> t.ReportRow | None:
     stmt = select(t.ReportRow).where(
-        t.ReportRow.session_id == session_id, t.ReportRow.user_id == user_id
+        t.ReportRow.session_id == session_id,
+        t.ReportRow.user_id == user_id,
+        t.ReportRow.deleted_at.is_(None),
+        _visible_session(user_id, session_id),
     )
     if for_update:
         stmt = stmt.with_for_update()

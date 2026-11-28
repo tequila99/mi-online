@@ -16,7 +16,8 @@ import time
 from uuid import UUID
 
 from livekit import rtc
-from livekit.agents import AgentServer, JobContext, JobProcess, cli, room_io
+from livekit.agents import AgentServer, ErrorEvent, JobContext, JobProcess, cli, llm, room_io, stt
+from livekit.agents.voice.events import ConversationItemAddedEvent
 from livekit.plugins import openai, silero
 
 # Imported at module level so `download-files` fetches the turn detector model.
@@ -24,7 +25,6 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
-from mockint.adapters.null_question_source import NullQuestionSource
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.repositories import (
     PostgresCVRepository,
@@ -33,17 +33,21 @@ from mockint.adapters.postgres.repositories import (
 from mockint.agent.connection import ConnectionWatcher
 from mockint.agent.controls import ControlError, SessionControls
 from mockint.agent.interviewer_agent import HintState, InterviewerAgent
+from mockint.agent.plugins.stt import is_permanent
 from mockint.agent.recorder import EndReason, SessionRecorder
 from mockint.agent.session import RecorderBinding, TurnSettings, build_session, finish
+from mockint.agent.turn_detection import TranscriptAwareTurnDetector
 from mockint.application.director import InterviewDirector
+from mockint.application.interview_assistant import InterviewAssistant
+from mockint.application.question_plan import VariationQuestionSource, recent_questions
 from mockint.application.session_naming import config_from_metadata, session_id_from_room
+from mockint.bootstrap.groq import groq_client, ssl_context
+from mockint.bootstrap.llm import build_chat_llm
 from mockint.bootstrap.session_lifecycle import finalize_session, mark_started
 from mockint.bootstrap.voice import (
     build_stt,
     build_tts,
     profile_for,
-    speech_client,
-    warm_up_speech,
 )
 from mockint.config import Settings
 from mockint.domain.cv import CVProfile
@@ -52,15 +56,18 @@ from mockint.domain.session import InterviewMode
 logger = logging.getLogger("mockint.agent")
 
 CANDIDATE_IDENTITY = "candidate"  # the identity the API puts into the LiveKit token
+STT_OUTAGE_NOTICE = (
+    "Sorry, I cannot hear you: speech recognition is unavailable right now. "
+    "Please end the session and try again later."
+)
 
 
 def prewarm(proc: JobProcess, *, settings: Settings) -> None:
+    ssl_context()
     proc.userdata["vad"] = silero.VAD.load(
         min_silence_duration=settings.vad_min_silence_s,
         max_buffered_speech=300.0,  # long interview answers must not be cut into pieces
     )
-    # The first STT request after a speaches restart takes ~7 s; pay it before a user joins.
-    warm_up_speech(profile_for("en", settings), settings)
 
 
 CONTROL_ERROR_CODE = 1500  # application-defined RPC error codes start at 1001
@@ -110,11 +117,28 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     await ctx.connect()
     session_id = session_id_from_room(ctx.room.name)
     config = config_from_metadata(ctx.room.metadata, fallback_json=settings.dev_session_config)
-    profile = profile_for(config.interview_language, settings, config.interviewer_voice)
+    profile = profile_for(
+        config.interview_language, settings, config.interviewer_voice, seed=str(session_id)
+    )
     practice = config.mode is InterviewMode.LEARNING
     sessions_root = settings.blob_root / "sessions"
 
     user_id, cv_profile = await load_candidate(session_id, settings)
+    history_engine = create_engine(settings.database_url)
+    try:
+        previous_questions = await recent_questions(
+            sessions=PostgresSessionRepository(create_session_factory(history_engine)),
+            events=JsonlSessionEventLog(sessions_root),
+            user_id=user_id,
+            current_id=session_id,
+            scope=config.scope,
+        )
+    except Exception:
+        logger.warning("could not load question history for %s", session_id, exc_info=True)
+        previous_questions = []
+    finally:
+        await history_engine.dispose()
+    question_source = VariationQuestionSource(previous_questions, seed=str(session_id))
     recorder = SessionRecorder(
         session_id=session_id,
         user_id=user_id,
@@ -122,7 +146,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         log=JsonlSessionEventLog(sessions_root),
         blobs=LocalBlobStore(settings.blob_root),
     )
-    client = speech_client(settings)
+    client = groq_client(settings)  # speech recognition; the other roles have their own
     vad_ = ctx.proc.userdata["vad"]
     stt_ = build_stt(
         profile,
@@ -132,16 +156,35 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         terms=config.scope,
         on_segment=recorder.on_segment,
     )
+    reply_llm = openai.LLM(
+        model=settings.interviewer_model,
+        base_url=settings.groq_base_url,
+        api_key=settings.groq_key.get_secret_value(),
+        reasoning_effort=settings.interviewer_reasoning_effort,
+        # Reasoning tokens count too; the spoken reply itself is a couple of sentences.
+        max_completion_tokens=1000,
+    )
+    tts_ = build_tts(profile, settings)
+    hint_llm = build_chat_llm(settings, max_completion_tokens=2000) if practice else None
+    assistant = (
+        InterviewAssistant(hint_llm, settings.scenario_model, hint_model=settings.hint_model)
+        if hint_llm
+        else None
+    )
+
+    async def suggest_hint(dialogue: list[tuple[str, str]], reply: str) -> str | None:
+        assert assistant is not None
+        return await assistant.suggest(config, reply, dialogue, cv_profile)
+
+    # Open every role's connection now, so the first turn does not pay for the handshake.
+    reply_llm.prewarm()
+    await asyncio.gather(client.get("models", timeout=5), tts_.warm_up(), return_exceptions=True)
     session = build_session(
         stt_=stt_,
-        llm_=openai.LLM.with_openrouter(
-            model=settings.interviewer_model,
-            fallback_models=settings.interviewer_fallback_models,
-            api_key=settings.openrouter_api_key.get_secret_value() or None,
-        ),
-        tts_=build_tts(profile, settings),
+        llm_=reply_llm,
+        tts_=tts_,
         vad_=vad_,
-        turn_detector=MultilingualModel(),
+        turn_detector=TranscriptAwareTurnDetector(MultilingualModel(), stt_.pending),
         turns=TurnSettings(
             endpointing_min_s=settings.endpointing_min_s,
             endpointing_max_s=settings.endpointing_max_s,
@@ -150,7 +193,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     )
 
     await recorder.start()
-    binding = RecorderBinding(session, recorder, stt_.pending)
+    binding = RecorderBinding(session, recorder, stt_.pending, refine_turn=stt_.commit_turn)
 
     async def on_shutdown() -> None:
         await finish(
@@ -160,6 +203,10 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
             recordings_dir=sessions_root,
         )
         await client.aclose()
+        await tts_.aclose()
+        await reply_llm.aclose()
+        if hint_llm is not None:
+            await hint_llm.aclose()
         await finalize_session(session_id, user_id, recorder.end_reason, settings)
 
     ctx.add_shutdown_callback(on_shutdown)
@@ -168,9 +215,20 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         config,
         clock=time.monotonic,
         profile=cv_profile,
-        questions=NullQuestionSource(),
+        questions=question_source,
+        session_brief=question_source.brief,
     )
     recorder.on_stage_changed(director.start())
+
+    @session.on("conversation_item_added")
+    def remember_question(event: ConversationItemAddedEvent) -> None:
+        if (
+            isinstance(event.item, llm.ChatMessage)
+            and event.item.role == "assistant"
+            and event.item.text_content
+        ):
+            director.note_asked(event.item.text_content)
+
     hint_updates: asyncio.Queue[tuple[HintState, str | None]] = asyncio.Queue()
 
     async def deliver_hints() -> None:
@@ -213,17 +271,28 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         except Exception:
             logger.warning("could not notify candidate of timer for %s", session_id, exc_info=True)
 
+    def refine_transcript(message: llm.ChatMessage) -> None:
+        cutoff = (message.metrics or {}).get("stopped_speaking_at")
+        corrected = stt_.commit_turn(cutoff)
+        if corrected:
+            recorder.refine_user_turn(corrected, cutoff)
+            message.content = [" ".join(s.transcript.text for s in corrected)]
+
     agent = InterviewerAgent(
         director,
         recorder,
         instructions=await director.instructions(),
         drain=binding.drain,
         on_hint=on_hint if practice else None,
+        suggest_hint=suggest_hint if practice else None,
+        refine_transcript=refine_transcript,
         on_timer_end=notify_timer_end,
+        tts_start_buffer_s=settings.tts_start_buffer_s,
     )
 
     async def stop_timer() -> None:
         agent.stop_timer()
+        agent.close_hints()
 
     ctx.add_shutdown_callback(stop_timer)
 
@@ -268,6 +337,21 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         watcher.stop()
 
     ctx.add_shutdown_callback(stop_watcher)
+
+    stt_outage_told = False
+
+    def on_error(ev: ErrorEvent) -> None:
+        """Tell the candidate once that their answers no longer reach the interviewer."""
+        nonlocal stt_outage_told
+        if stt_outage_told or not isinstance(ev.error, stt.STTError):
+            return
+        if not is_permanent(ev.error.error):
+            return
+        stt_outage_told = True
+        logger.error("speech recognition is unavailable for %s: %r", session_id, ev.error.error)
+        session.say(STT_OUTAGE_NOTICE, add_to_chat_ctx=False)
+
+    session.on("error", on_error)
     # The interview is over (timer, candidate, reconnect window): end the job too, so the
     # shutdown hook closes the session row and queues the report without waiting for the room
     # to empty.
@@ -280,8 +364,9 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         record={"audio": True, "traces": False, "logs": False, "transcript": False},
     )
     agent.start_timer(session)
+    # Noise right after the microphone opens must not cancel the greeting.
+    session.generate_reply(allow_interruptions=False)
     await mark_started(session_id, user_id, settings)
-    session.generate_reply()
 
 
 def build_server(settings: Settings) -> AgentServer:

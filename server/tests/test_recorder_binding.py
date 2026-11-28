@@ -15,7 +15,9 @@ from livekit.agents.voice.events import (
 
 from mockint.agent.plugins.stt import PendingSegments
 from mockint.agent.recorder import AgentMessage, EndReason, UserMessage
+from mockint.agent.segment import Segment
 from mockint.agent.session import RecorderBinding, finish
+from mockint.domain.transcript import Transcript
 
 
 class FakeSession:
@@ -33,6 +35,9 @@ class FakeRecorder:
     def __init__(self) -> None:
         self.calls: list[tuple[str, Any]] = []
         self.session_id = "s-1"
+
+    def refine_user_turn(self, corrected: list[Segment], cutoff: float | None) -> None:
+        self.calls.append(("refine", (corrected, cutoff)))
 
     def on_user_message(self, msg: UserMessage) -> None:
         self.calls.append(("user", msg))
@@ -111,3 +116,46 @@ async def test_finish_without_recording(tmp_path: Path) -> None:
     _, recorder, _, binding = _bind()
     await finish(binding, recorder, session_directory=tmp_path, recordings_dir=tmp_path / "s")  # type: ignore[arg-type]
     assert not (tmp_path / "s").exists()
+
+
+async def test_binding_refines_recorded_text_and_conversation_item() -> None:
+    session, recorder, pending = FakeSession(), FakeRecorder(), PendingSegments()
+    corrected = Segment(
+        pcm=b"\x00\x00" * 16000,
+        sample_rate=16000,
+        start_wall=4,
+        end_wall=5,
+        speech_end_wall=4.9,
+        transcript=Transcript(text="unique key can include null", language="en"),
+    )
+    cutoffs: list[float | None] = []
+
+    def refine(cutoff: float | None) -> list[Segment]:
+        cutoffs.append(cutoff)
+        return [corrected]
+
+    binding = RecorderBinding(session, recorder, pending, refine_turn=refine)  # type: ignore[arg-type]
+    event = _item("user", "Uniki can including annul", stopped_speaking_at=4.9)
+    session.emit("conversation_item_added", event)
+    await binding.drain()
+    assert cutoffs == [4.9]
+    assert recorder.calls[0][0] == "refine"
+    assert recorder.calls[1][0] == "user"
+    assert recorder.calls[1][1].text == corrected.transcript.text
+    assert isinstance(event.item, ChatMessage)
+    assert event.item.text_content == corrected.transcript.text
+
+
+async def test_binding_refines_pending_audio_before_closing() -> None:
+    session, recorder, pending = FakeSession(), FakeRecorder(), PendingSegments()
+    cutoffs: list[float | None] = []
+
+    def refine(cutoff: float | None) -> list[Segment]:
+        cutoffs.append(cutoff)
+        return []
+
+    binding = RecorderBinding(session, recorder, pending, refine_turn=refine)  # type: ignore[arg-type]
+    session.emit("close", CloseEvent(reason=CloseReason.USER_INITIATED, error=None))
+    await binding.drain()
+    assert cutoffs == [None]
+    assert [kind for kind, _ in recorder.calls] == ["refine", "close"]

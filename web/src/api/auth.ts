@@ -10,6 +10,14 @@ export function authRequest(action: AuthAction, body?: object): Promise<Response
   })
 }
 
+/** The server refuses emails outside AUTH_ALLOWED_EMAILS with this 403 detail. */
+export async function isEmailNotAllowed(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false
+  const body: unknown = await response.json().catch(() => null)
+  return typeof body === 'object' && body !== null
+    && (body as { detail?: unknown }).detail === 'Email is not on the access list'
+}
+
 async function withSessionLock(action: () => Promise<Response>): Promise<Response> {
   return navigator.locks?.request('mockint-auth-session', action) ?? action()
 }

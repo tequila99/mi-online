@@ -11,6 +11,7 @@ from mockint.ports.auth import (
     AuthRejected,
     AuthService,
     AuthUnavailable,
+    EmailNotAllowed,
     EmailUnconfirmed,
     UnknownEmail,
 )
@@ -18,6 +19,7 @@ from mockint.ports.auth import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 REFRESH_COOKIE = "mockint_refresh"
 REFRESH_PATH = "/api/auth"
+NOT_ALLOWED = "Email is not on the access list"
 
 
 class LoginInput(BaseModel):
@@ -86,6 +88,8 @@ def _cookie_response(auth: AuthService, tokens: tuple[str, str]) -> Response:
 async def register(payload: RegisterInput, auth: AuthDep) -> Response:
     try:
         await auth.register(payload.email.casefold(), payload.password)
+    except EmailNotAllowed as exc:
+        raise HTTPException(403, NOT_ALLOWED) from exc
     except AuthUnavailable as exc:
         raise HTTPException(503, "Could not send confirmation email") from exc
     return Response(status_code=202)
@@ -104,6 +108,8 @@ async def confirm(payload: ConfirmationInput, auth: AuthDep) -> Response:
 async def forgot_password(payload: ResetRequest, auth: AuthDep) -> Response:
     try:
         await auth.request_reset(payload.email.casefold())
+    except EmailNotAllowed as exc:
+        raise HTTPException(403, NOT_ALLOWED) from exc
     except UnknownEmail as exc:
         raise HTTPException(404, "No account is registered with this email") from exc
     except AuthUnavailable as exc:
@@ -126,6 +132,8 @@ async def reset_password(payload: NewPassword, auth: AuthDep) -> Response:
 async def login(payload: LoginInput, auth: AuthDep) -> Response:
     try:
         tokens = await auth.login(payload.email.casefold(), payload.password)
+    except EmailNotAllowed as exc:
+        raise HTTPException(403, NOT_ALLOWED) from exc
     except EmailUnconfirmed as exc:
         raise HTTPException(403, "Email confirmation is required") from exc
     except AuthRejected as exc:

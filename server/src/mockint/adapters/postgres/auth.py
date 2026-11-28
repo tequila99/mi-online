@@ -19,6 +19,7 @@ from mockint.ports.auth import (
     REFRESH_TTL,
     AuthRejected,
     AuthUnavailable,
+    EmailNotAllowed,
     EmailUnconfirmed,
     UnknownEmail,
 )
@@ -38,6 +39,7 @@ class PostgresAuth:
         *,
         mail_key: str,
         sender: str,
+        allowed_emails: frozenset[str],
     ) -> None:
         parsed = urlsplit(origin)
         if (
@@ -63,6 +65,7 @@ class PostgresAuth:
         self._secret = secret
         self._mail_key = mail_key
         self._sender = sender
+        self._allowed = allowed_emails
         self._hasher = PasswordHasher()
         self._hash_limit = CapacityLimiter(4)
         self._dummy_hash = self._hasher.hash(str(uuid4()))
@@ -88,7 +91,12 @@ class PostgresAuth:
         except (jwt.InvalidTokenError, ValueError, TypeError) as exc:
             raise AuthRejected from exc
 
+    def _check_allowed(self, email: str) -> None:
+        if email.casefold() not in self._allowed:
+            raise EmailNotAllowed
+
     async def register(self, email: str, password: str) -> None:
+        self._check_allowed(email)
         if not self._mail_key or not self._sender:
             raise AuthUnavailable
         now = datetime.now(UTC)
@@ -177,6 +185,7 @@ class PostgresAuth:
                 raise AuthRejected
 
     async def request_reset(self, email: str) -> None:
+        self._check_allowed(email)
         now = datetime.now(UTC)
         nonce = uuid4()
         async with self._db.begin() as db:
@@ -227,6 +236,7 @@ class PostgresAuth:
             await db.execute(delete(AuthSessionRow).where(AuthSessionRow.user_id == user_id))
 
     async def login(self, email: str, password: str) -> tuple[str, str]:
+        self._check_allowed(email)
         async with self._db() as db:
             account = await db.get(AuthAccountRow, email)
         hashed = account.password_hash if account else self._dummy_hash
@@ -288,6 +298,12 @@ class PostgresAuth:
                         AuthSessionRow.user_id == user,
                         AuthSessionRow.refresh_id == previous,
                         AuthSessionRow.expires_at > now,
+                        # An email removed from the list loses its session at the next refresh.
+                        AuthSessionRow.user_id.in_(
+                            select(AuthAccountRow.user_id).where(
+                                AuthAccountRow.email.in_(self._allowed)
+                            )
+                        ),
                     )
                     .values(refresh_id=refresh_id)
                     .returning(AuthSessionRow.id, AuthSessionRow.expires_at)

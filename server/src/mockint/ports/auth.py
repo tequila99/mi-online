@@ -21,6 +21,10 @@ class AuthUnavailable(Exception):
     pass
 
 
+class EmailNotAllowed(Exception):
+    pass
+
+
 class AuthService(Protocol):
     origin: str
     secure_cookies: bool

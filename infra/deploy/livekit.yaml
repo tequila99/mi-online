@@ -1,0 +1,11 @@
+# LiveKit server for production (docs/deploy.md). Keys come from LIVEKIT_KEYS.
+# Signalling (7880) stays inside the Docker network behind Caddy; media goes direct.
+port: 7880
+rtc:
+  # ICE over TCP: the fallback for networks that drop UDP.
+  tcp_port: 7881
+  udp_port: 7882
+  # Discover the public IP via STUN, so browsers get a reachable address, not the container's.
+  use_external_ip: true
+logging:
+  level: info

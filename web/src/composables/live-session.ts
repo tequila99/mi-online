@@ -10,6 +10,7 @@ import {
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 
 import { i18n } from '@/i18n'
+import { speechBands } from '@/features/session/audioMeter'
 import { api } from '@/api/client'
 import { describeError } from '@/api/errors'
 import { decodeLiveHint, type LiveHint } from '@/features/session/liveHint'
@@ -31,6 +32,56 @@ export function useLiveSession(sessionId: () => string) {
   const phase = ref<LivePhase>('idle')
   const error = ref('')
   const agentSpeaking = ref(false)
+  const agentBands = shallowRef<readonly number[]>(Array(7).fill(0))
+  const userBands = shallowRef<readonly number[]>(Array(7).fill(0))
+  let meterContext: AudioContext | undefined
+  let meterFrame = 0
+  let lastMeterRead = 0
+  type Meter = { source: MediaStreamAudioSourceNode; analyser: AnalyserNode; bins: Uint8Array<ArrayBuffer> }
+  const meters: Partial<Record<'agent' | 'user', Meter>> = {}
+
+  function clearMeter(who: 'agent' | 'user'): void {
+    meters[who]?.source.disconnect()
+    meters[who]?.analyser.disconnect()
+    delete meters[who]
+    if (who === 'agent') agentBands.value = Array(7).fill(0)
+    else userBands.value = Array(7).fill(0)
+  }
+
+  function attachMeter(who: 'agent' | 'user', track: MediaStreamTrack): void {
+    clearMeter(who)
+    if (!meterContext) return
+    try {
+      const source = meterContext.createMediaStreamSource(new MediaStream([track]))
+      const analyser = meterContext.createAnalyser()
+      analyser.fftSize = 512
+      analyser.smoothingTimeConstant = 0.55
+      analyser.minDecibels = -85
+      analyser.maxDecibels = -20
+      source.connect(analyser)
+      meters[who] = { source, analyser, bins: new Uint8Array(analyser.frequencyBinCount) }
+    } catch {
+      // Unsupported analysis must never prevent listening or microphone capture.
+    }
+  }
+
+  function readMeters(now: number): void {
+    if (now - lastMeterRead >= 50) {
+      lastMeterRead = now
+      for (const who of ['agent', 'user'] as const) {
+        const meter = meters[who]
+        const bands = meter ? speechBands(meter.analyser, meter.bins) : Array(7).fill(0)
+        if (who === 'agent') {
+          agentBands.value = bands
+          if (Math.max(...bands) > 0.1) hasAgentSpoken.value = true
+        }
+        else userBands.value = micEnabled.value ? bands : Array(7).fill(0)
+      }
+    }
+    meterFrame = requestAnimationFrame(readMeters)
+  }
+
+  const hasAgentSpoken = shallowRef(false)
   const userSpeaking = ref(false)
   const micEnabled = ref(false)
   const micPending = ref(false) // the browser is asking for microphone access
@@ -53,15 +104,26 @@ export function useLiveSession(sessionId: () => string) {
   }
 
   function bind(r: Room): void {
-    r.on(RoomEvent.TrackSubscribed, (track) => {
+    r.on(RoomEvent.TrackSubscribed, (track, _, participant) => {
       if (track.kind === Track.Kind.Audio) {
+        if (participant.kind === ParticipantKind.AGENT) attachMeter('agent', track.mediaStreamTrack)
         const el = track.attach()
         document.body.appendChild(el)
         audioElements.push(el)
       }
     })
+    r.on(RoomEvent.TrackUnsubscribed, (track, _, participant) => {
+      if (track.kind === Track.Kind.Audio && participant.kind === ParticipantKind.AGENT) clearMeter('agent')
+    })
+    r.on(RoomEvent.LocalTrackPublished, (publication) => {
+      if (publication.track?.kind === Track.Kind.Audio) attachMeter('user', publication.track.mediaStreamTrack)
+    })
+    r.on(RoomEvent.LocalTrackUnpublished, (publication) => {
+      if (publication.kind === Track.Kind.Audio) clearMeter('user')
+    })
     r.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
       agentSpeaking.value = speakers.some((s) => s.kind === ParticipantKind.AGENT)
+      if (agentSpeaking.value) hasAgentSpoken.value = true
       userSpeaking.value = speakers.some((s) => s.identity === r.localParticipant.identity)
     })
     r.on(RoomEvent.DataReceived, (payload, participant, _, topic) => {
@@ -83,6 +145,10 @@ export function useLiveSession(sessionId: () => string) {
       phase.value = 'live'
     })
     r.on(RoomEvent.Disconnected, () => {
+      cancelAnimationFrame(meterFrame)
+      meterFrame = 0
+      clearMeter('agent')
+      clearMeter('user')
       agentSpeaking.value = false
       userSpeaking.value = false
       // A deliberate end sets `ended` first; anything else is a drop the candidate can undo.
@@ -110,12 +176,21 @@ export function useLiveSession(sessionId: () => string) {
     if (busy.value || phase.value === 'live') {
       return
     }
+    hasAgentSpoken.value = false
+    // Create/resume from the Connect gesture, before awaiting network or microphone prompts.
+    if (!meterContext) {
+      try {
+        meterContext = new AudioContext()
+        void meterContext.resume().catch(() => undefined)
+      } catch { /* Audio analysis is optional on unsupported browsers. */ }
+    }
     phase.value = 'connecting'
     error.value = ''
     const { data, error: err, response } = await api.POST('/api/sessions/{session_id}/token', {
       params: { path: { session_id: sessionId() } },
     })
     if (!data) {
+      await disconnectRoom()
       error.value =
         response.status === 409
           ? i18n.global.t('session.closed')
@@ -124,7 +199,8 @@ export function useLiveSession(sessionId: () => string) {
       return
     }
     try {
-      await disconnectRoom()
+      await disconnectRoom(true)
+      if (!meterFrame) meterFrame = requestAnimationFrame(readMeters)
       const next = new Room({ adaptiveStream: true, dynacast: true })
       bind(next)
       room.value = next
@@ -188,7 +264,15 @@ export function useLiveSession(sessionId: () => string) {
     await disconnectRoom()
   }
 
-  async function disconnectRoom(): Promise<void> {
+  async function disconnectRoom(keepMeterContext = false): Promise<void> {
+    cancelAnimationFrame(meterFrame)
+    meterFrame = 0
+    clearMeter('agent')
+    clearMeter('user')
+    if (!keepMeterContext && meterContext) {
+      void meterContext.close().catch(() => undefined)
+      meterContext = undefined
+    }
     removeInterval()
     const current = room.value
     room.value = null
@@ -210,6 +294,9 @@ export function useLiveSession(sessionId: () => string) {
     phase,
     error,
     agentSpeaking,
+    agentBands,
+    userBands,
+    hasAgentSpoken,
     userSpeaking,
     micEnabled,
     micPending,

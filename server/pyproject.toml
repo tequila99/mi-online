@@ -25,7 +25,7 @@ mockint-api = "mockint.bootstrap.api_app:main"
 mockint-worker = "mockint.bootstrap.worker:main"
 
 [project.optional-dependencies]
-# Live voice agent (S1). STT/TTS run as separate OpenAI-compatible services, so no CUDA here.
+# Live voice agent. STT/TTS use cloud APIs; VAD/turn detection run locally on CPU.
 agent = [
     "livekit-agents[openai,silero,turn-detector]>=1.8.12,<1.9",
 ]

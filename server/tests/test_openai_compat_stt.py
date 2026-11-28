@@ -114,3 +114,30 @@ async def test_http_error_raises() -> None:
     stt = _stt(lambda r: httpx2.Response(500, text="boom"))
     with pytest.raises(httpx2.HTTPStatusError):
         await stt.transcribe(b"x")
+
+
+@pytest.mark.parametrize(
+    ("provider_language", "requested", "expected"),
+    [
+        ("English", "en", "en"),
+        ("english", None, "en"),
+        ("Russian", None, "ru"),
+        ("en-US", None, "en-US"),
+        ("unknown language", None, "und"),
+    ],
+)
+async def test_provider_language_names_are_normalized_for_event_recording(
+    provider_language: str,
+    requested: str | None,
+    expected: str,
+) -> None:
+    from mockint.domain.events import UserTurnPayload
+
+    body = {**BODY, "language": provider_language}
+    result = await _stt(lambda r: httpx2.Response(200, json=body)).transcribe(
+        b"x", language=requested
+    )
+    payload = UserTurnPayload(
+        text=result.text, language=result.language, words=result.words, started_ms=0, ended_ms=4000
+    )
+    assert payload.language == expected

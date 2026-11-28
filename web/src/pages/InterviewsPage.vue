@@ -1,33 +1,31 @@
 <script setup lang="ts">
-import { mdiMagnify, mdiPlus } from '@mdi/js'
+import { mdiDeleteOutline } from '@mdi/js'
 import { shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
+import ListAddButton from '@/components/ListAddButton.vue'
+import ListSearch from '@/components/ListSearch.vue'
+
 import InterviewHistoryRow from '@/components/InterviewHistoryRow.vue'
 import InterviewSetupDialog from '@/components/InterviewSetupDialog.vue'
+import { useInterviewDeletion } from '@/features/interviews/useInterviewDeletion'
 import { useInterviewHistory } from '@/features/interviews/useInterviewHistory'
 
 const { t } = useI18n()
 
 const route = useRoute()
 const setupOpen = shallowRef(typeof route.query.cv === 'string')
-const { search, items, failed, loaded, scrollKey, load, retry } = useInterviewHistory()
+const { search, items, failed, loaded, scrollKey, load, retry, remove } = useInterviewHistory()
+const { deleting, confirmDelete } = useInterviewDeletion(remove)
 </script>
 
 <template>
   <q-page class="app-page interviews-page">
-    <q-input
-      v-model="search"
-      rounded outlined dense clearable
-      :debounce="300"
-      maxlength="120"
-      :placeholder="t('interviews.searchPlaceholder')"
-      :aria-label="t('interviews.search')"
-      class="history-search q-mb-md"
-    >
-      <template #prepend><q-icon :name="mdiMagnify" /></template>
-    </q-input>
+    <ListSearch
+      v-model="search" :placeholder="t('interviews.searchPlaceholder')"
+      :label="t('interviews.search')"
+    />
 
     <q-infinite-scroll :key="scrollKey" scroll-target="body" :offset="240" @load="load">
       <q-virtual-scroll
@@ -37,7 +35,21 @@ const { search, items, failed, loaded, scrollKey, load, retry } = useInterviewHi
         :virtual-scroll-item-size="92"
       >
         <template #default="{ item }">
-          <InterviewHistoryRow :key="item.session_id" :interview="item" />
+          <q-slide-item
+            :key="item.session_id"
+            class="app-list-card q-mb-sm"
+            right-color="negative"
+            @right="({ reset }) => { reset(); confirmDelete(item) }"
+          >
+            <template #right>
+              <q-icon :name="mdiDeleteOutline" aria-hidden="true" />
+              <span class="q-ml-sm">{{ t('common.delete') }}</span>
+            </template>
+            <InterviewHistoryRow
+              :interview="item" :deleting="deleting !== null"
+              @delete="confirmDelete(item)"
+            />
+          </q-slide-item>
         </template>
       </q-virtual-scroll>
 
@@ -57,12 +69,7 @@ const { search, items, failed, loaded, scrollKey, load, retry } = useInterviewHi
       <template #action><q-btn flat no-caps :label="t('common.retry')" @click="retry" /></template>
     </q-banner>
 
-    <q-page-sticky position="bottom-right" :offset="[20, 16]">
-      <q-btn
-        unelevated round :icon="mdiPlus" class="app-fab app-action"
-        :aria-label="t('interviews.newAction')" @click="setupOpen = true"
-      />
-    </q-page-sticky>
+    <ListAddButton :label="t('interviews.newAction')" @click="setupOpen = true" />
 
     <InterviewSetupDialog v-if="setupOpen" v-model="setupOpen" />
   </q-page>
@@ -72,7 +79,7 @@ const { search, items, failed, loaded, scrollKey, load, retry } = useInterviewHi
 .interviews-page {
   padding-bottom: 84px;
 }
-.history-search, .history-error {
+.history-error {
   background: var(--app-surface);
   border-radius: 22px;
 }

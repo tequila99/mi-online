@@ -59,6 +59,8 @@ class UserRow(Base):
 class CVRow(Base):
     __tablename__ = "cv"
 
+    deleted_at: Mapped[datetime | None] = _ts(nullable=True)
+
     id: Mapped[uuid.UUID] = _uuid_pk()
     user_id: Mapped[uuid.UUID] = _user_fk()
     filename: Mapped[str] = mapped_column(String(255))
@@ -72,6 +74,8 @@ class CVRow(Base):
 
 class SessionRow(Base):
     __tablename__ = "session"
+
+    deleted_at: Mapped[datetime | None] = _ts(nullable=True)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     user_id: Mapped[uuid.UUID] = _user_fk()
@@ -108,6 +112,8 @@ class TurnRow(Base):
 class ReportRow(Base):
     __tablename__ = "report"
     __table_args__ = (UniqueConstraint("session_id"),)
+
+    deleted_at: Mapped[datetime | None] = _ts(nullable=True)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("session.id", ondelete="CASCADE"))
@@ -178,6 +184,8 @@ class JobRow(Base):
         ),
         Index("ix_job_status_run_after", "status", "run_after"),
     )
+
+    deleted_at: Mapped[datetime | None] = _ts(nullable=True)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     user_id: Mapped[uuid.UUID] = _user_fk()

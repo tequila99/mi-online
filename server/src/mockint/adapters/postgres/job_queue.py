@@ -65,6 +65,7 @@ class PostgresJobQueue:
                 select(t.JobRow)
                 .where(
                     t.JobRow.kind.in_(kinds),
+                    t.JobRow.deleted_at.is_(None),
                     or_(
                         (t.JobRow.status == JobStatus.PENDING) & (t.JobRow.run_after <= now),
                         (t.JobRow.status == JobStatus.RUNNING) & (t.JobRow.locked_until < now),
@@ -84,13 +85,17 @@ class PostgresJobQueue:
 
     async def complete(self, job_id: UUID) -> None:
         async with self._factory.begin() as db:
-            row = await db.get_one(t.JobRow, job_id, with_for_update=True)
+            row = await db.get(t.JobRow, job_id, with_for_update=True)
+            if row is None or row.deleted_at is not None:
+                return
             row.status = JobStatus.DONE
             row.locked_until = None
 
     async def fail(self, job_id: UUID, error: str, *, retry_in_s: float | None) -> None:
         async with self._factory.begin() as db:
-            row = await db.get_one(t.JobRow, job_id, with_for_update=True)
+            row = await db.get(t.JobRow, job_id, with_for_update=True)
+            if row is None or row.deleted_at is not None:
+                return
             row.last_error = error[:2000]
             row.locked_until = None
             if retry_in_s is None:

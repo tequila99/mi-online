@@ -1,7 +1,7 @@
 """Run the evaluator on the golden set with the real models and print how it did.
 
 From the repository root:  make eval-golden ARGS="--min-recall 0.6"
-Costs real OpenRouter requests (2 per case). Exits non-zero when a case fails.
+Costs real Groq requests (2 per case). Exits non-zero when a case fails.
 """
 
 import argparse
@@ -30,9 +30,10 @@ async def main() -> int:
     if args.only:
         cases = [c for c in cases if c.id == args.only]
     evaluator = Evaluator(
-        build_chat_llm(settings),
+        build_chat_llm(settings, reasoning_effort=settings.evaluator_language_effort),
         language_model=settings.evaluator_language_model,
         technical_model=settings.evaluator_technical_model,
+        technical_llm=build_chat_llm(settings),
     )
     print(
         f"{utc_stamp()}  language={settings.evaluator_language_model}  "

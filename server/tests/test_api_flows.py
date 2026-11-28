@@ -11,8 +11,11 @@ import httpx2
 import pytest
 from livekit import api as lk
 from pydantic import SecretStr
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
+from mockint.adapters.postgres import tables
+from mockint.adapters.postgres.repositories import PostgresSessionRepository
 from mockint.adapters.pypdf_text import PypdfTextExtractor
 from mockint.api.app import build_app
 from mockint.api.deps import Services
@@ -117,6 +120,20 @@ async def test_session_create_get_list(env: Env) -> None:
     assert [s["session_id"] for s in listed] == [created["session_id"]]
 
     assert (await env.http.get(f"/api/sessions/{uuid.uuid4()}")).status_code == 404
+
+
+async def test_the_server_assigns_the_interviewer_voice_and_varies_it(env: Env) -> None:
+    voices = []
+    for _ in range(4):
+        response = await env.http.post(
+            "/api/sessions", json={"config": {**CONFIG, "interviewer_voice": "troy"}}
+        )
+        assert response.status_code == 201
+        voices.append(response.json()["config"]["interviewer_voice"])
+    assert all(voices)
+    # Each interview avoids the voices of the three before it, whatever the client asked for.
+    for index in range(3, len(voices)):
+        assert voices[index] not in voices[index - 3 : index]
 
 
 async def test_interview_history_search_pagination_and_latest_rating(env: Env) -> None:
@@ -400,10 +417,15 @@ async def test_cv_library_preserves_original_and_ai_profile(env: Env) -> None:
 
     assert (await env.http.delete(path)).status_code == 204
     assert (await env.http.get(path)).status_code == 404
-    assert not await env.services.blob_store.exists(owner_record.blob_key)
+    assert await env.services.blob_store.exists(owner_record.blob_key)
+    assert (await env.http.get(path + "/file")).status_code == 404
+    assert (await env.http.get("/api/cv")).json() == []
+    assert (
+        await env.http.post("/api/sessions", json={"config": CONFIG, "cv_id": cv["cv_id"]})
+    ).status_code == 404
     stored = await env.services.sessions.get(owner, uuid.UUID(session["session_id"]))
     assert stored is not None
-    assert stored.cv_id is None
+    assert stored.cv_id == uuid.UUID(cv["cv_id"])
 
 
 async def test_cv_profile_can_be_corrected_by_hand(env: Env) -> None:
@@ -497,3 +519,137 @@ async def test_token_keeps_the_room_open_for_the_reconnect_window(env: Env) -> N
     claims = lk.TokenVerifier("devkey", "s" * 40).verify(token)
     assert claims.room_config is not None
     assert claims.room_config.departure_timeout == 300 + 15
+
+
+async def test_delete_interview_preserves_data_and_enforces_ownership(
+    env: Env, engine: AsyncEngine
+) -> None:
+    created = await _create_session(env)
+    sid = uuid.UUID(created["session_id"])
+    owner = uuid.UUID(created["user_id"])
+    url = f"/api/sessions/{sid}"
+    other = uuid.uuid4()
+    await env.services.users.ensure(other)
+    assert not await env.services.session_service.delete(other, sid)
+    await env.services.sessions.set_status(owner, sid, SessionStatus.ACTIVE)
+    assert (await env.http.delete(url)).status_code == 409
+    assert await env.services.sessions.get(owner, sid) is not None
+    await env.services.sessions.set_status(owner, sid, SessionStatus.COMPLETED)
+    await env.services.reports.get_or_create(owner, sid)
+    await env.services.reports.add_version(
+        owner, sid, prompt_version="p", model="m", body=_report()
+    )
+    job = await env.services.jobs.enqueue(owner, "evaluate_session", {"session_id": str(sid)})
+    assert await env.services.jobs.claim(["evaluate_session"], lease_s=10) is not None
+    folder = env.blob_root / "sessions" / str(sid)
+    folder.mkdir(parents=True)
+    (folder / "events.jsonl").write_text("")
+    (folder / "user-0001.wav").write_bytes(b"audio")
+    assert (await env.http.delete(url)).status_code == 204
+    assert (await env.http.get(url)).status_code == 404
+    assert (await env.http.get(f"{url}/events")).status_code == 404
+    assert (await env.http.delete(url)).status_code == 404
+    assert await env.services.reports.get(owner, sid) is None
+    assert (folder / "user-0001.wav").read_bytes() == b"audio"
+    assert (folder / "events.jsonl").exists()
+    async with async_sessionmaker(engine)() as db:
+        row = await db.get(tables.SessionRow, sid)
+        assert row is not None
+        assert row.deleted_at is not None
+        report = await db.scalar(select(tables.ReportRow).where(tables.ReportRow.session_id == sid))
+        assert report is not None
+        assert report.deleted_at is not None
+        assert (
+            await db.scalar(
+                select(tables.ReportVersionRow).where(
+                    tables.ReportVersionRow.report_id == report.id
+                )
+            )
+            is not None
+        )
+        job_row = await db.get(tables.JobRow, job.id)
+        assert job_row is not None
+        assert job_row.deleted_at is not None
+    for suffix in ("", "/status", "/stream"):
+        assert (await env.http.get(f"/api/reports/{sid}{suffix}")).status_code == 404
+    assert (await env.http.post(f"/api/reports/{sid}/evaluate")).status_code == 404
+    assert (await env.http.get("/api/reports")).json() == []
+    assert await env.services.reports.latest_version(owner, sid) is None
+    assert await env.services.reports.versions(owner, sid) == []
+    await env.services.jobs.complete(job.id)
+    await env.services.jobs.fail(job.id, "deleted", retry_in_s=1)
+    assert (await env.http.get("/api/sessions/history")).json()["items"] == []
+    assert await env.services.jobs.claim(["evaluate_session"], lease_s=10) is None
+
+
+async def test_delete_report_preserves_versions_and_does_not_reactivate(
+    env: Env, engine: AsyncEngine
+) -> None:
+    created = await _create_session(env)
+    sid = uuid.UUID(created["session_id"])
+    owner = uuid.UUID(created["user_id"])
+    await env.services.sessions.set_status(owner, sid, SessionStatus.ACTIVE)
+    await env.services.sessions.set_status(owner, sid, SessionStatus.COMPLETED)
+    report = await env.services.reports.get_or_create(owner, sid)
+    version = await env.services.reports.add_version(
+        owner, sid, prompt_version="p", model="m", body=_report()
+    )
+    await env.services.reports.set_status(owner, sid, ReportStatus.READY)
+    assert not await env.services.reports.delete(uuid.uuid4(), sid)
+    assert (await env.http.delete(f"/api/reports/{sid}")).status_code == 204
+    assert (await env.http.delete(f"/api/reports/{sid}")).status_code == 404
+    assert (await env.http.get(f"/api/reports/{sid}")).status_code == 404
+    assert (await env.http.post(f"/api/reports/{sid}/evaluate")).status_code == 404
+    assert await env.services.reports.latest_version(owner, sid) is None
+    assert await env.services.reports.versions(owner, sid) == []
+    assert await env.services.reports.set_status(owner, sid, ReportStatus.READY) is None
+    with pytest.raises(KeyError):
+        await env.services.reports.add_version(owner, sid, prompt_version="p", model="m", body={})
+    assert await env.services.sessions.get(owner, sid) is not None
+    history = (await env.http.get("/api/sessions/history")).json()["items"]
+    assert len(history) == 1
+    assert history[0]["rating"] is None
+    async with async_sessionmaker(engine)() as db:
+        row = await db.get(tables.ReportRow, report.id)
+        assert row is not None
+        assert row.deleted_at is not None
+        assert await db.get(tables.ReportVersionRow, version.id) is not None
+
+
+@pytest.mark.parametrize("target", ["sessions", "reports"])
+async def test_inactive_interview_or_report_hides_progress_but_preserves_rows(
+    env: Env, engine: AsyncEngine, target: str
+) -> None:
+    created = await _create_session(env)
+    sid = uuid.UUID(created["session_id"])
+    owner = uuid.UUID(created["user_id"])
+    await env.services.reports.get_or_create(owner, sid)
+    turn_id, level_id = uuid.uuid4(), uuid.uuid4()
+    async with async_sessionmaker(engine).begin() as db:
+        db.add(
+            tables.TurnRow(
+                id=turn_id, session_id=sid, user_id=owner, seq=1, role="user", text="Answer"
+            )
+        )
+        db.add(
+            tables.LevelHistoryRow(
+                id=level_id,
+                session_id=sid,
+                user_id=owner,
+                kind="language",
+                subject="cefr",
+                value="B2",
+            )
+        )
+    assert len(await env.services.levels.list_for_user(owner)) == 1
+    assert (await env.http.delete(f"/api/{target}/{sid}")).status_code == 204
+    assert await env.services.levels.list_for_user(owner) == []
+    if target == "sessions":
+        assert await env.services.turns.list_for_session(owner, sid) == []
+        assert (
+            await PostgresSessionRepository(async_sessionmaker(engine)).get_for_agent(sid) is None
+        )
+        assert await env.services.sessions.list_recent(owner) == []
+    async with async_sessionmaker(engine)() as db:
+        assert await db.get(tables.TurnRow, turn_id) is not None
+        assert await db.get(tables.LevelHistoryRow, level_id) is not None

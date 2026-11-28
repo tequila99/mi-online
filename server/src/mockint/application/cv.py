@@ -112,11 +112,7 @@ class CVService:
             return None
 
     async def delete(self, user_id: UUID, cv_id: UUID) -> bool:
-        key = await self._cvs.delete(user_id, cv_id)
-        if key is None:
-            return False
-        await self._remove_blob(key)
-        return True
+        return await self._cvs.delete(user_id, cv_id)
 
     async def _remove_blob(self, key: str) -> None:
         try:

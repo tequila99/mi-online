@@ -9,9 +9,13 @@ from livekit.agents.voice.generation import update_instructions as update_ctx_in
 
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
-from mockint.agent.interviewer_agent import HintState, InterviewerAgent
+from mockint.agent.interviewer_agent import (
+    SYNTHETIC_USER_TURN,
+    HintState,
+    InterviewerAgent,
+    with_user_turn,
+)
 from mockint.agent.recorder import SessionRecorder
-from mockint.agent.reply_stream import HINT_SEPARATOR, ReplyStream
 from mockint.application.director import InterviewDirector
 from mockint.application.scenario import stage_starts
 from mockint.domain.events import StageChangedEvent
@@ -106,68 +110,230 @@ async def test_russian_speech_adds_a_system_note(
     assert "continue in English" in (last.text_content or "")
 
 
-async def test_one_generation_streams_voice_and_delivers_hint_privately(
+async def _run(agent: InterviewerAgent, context: llm.ChatContext) -> list[object]:
+    return [chunk async for chunk in agent.llm_node(context, [], ModelSettings())]
+
+
+def _hint_agent(
+    agent: InterviewerAgent,
+    monkeypatch: pytest.MonkeyPatch,
+    suggest: object,
+) -> list[tuple[HintState, str | None]]:
+    messages: list[tuple[HintState, str | None]] = []
+    monkeypatch.setattr(agent, "_on_hint", lambda state, answer: messages.append((state, answer)))
+    monkeypatch.setattr(agent, "_suggest_hint", suggest)
+    return messages
+
+
+async def test_reply_stream_is_untouched_and_the_hint_is_a_separate_request(
     setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agent, _, recorder = setup
     context = _ctx(agent)
     context.add_message(role="user", content="I have worked with PostgreSQL.")
-    messages: list[tuple[HintState, str | None]] = []
-    generations = 0
+    asked: list[tuple[list[tuple[str, str]], str]] = []
 
-    def capture(state: HintState, answer: str | None) -> None:
-        messages.append((state, answer))
+    async def suggest(dialogue: list[tuple[str, str]], reply: str) -> str | None:
+        asked.append((dialogue, reply))
+        return "I would start with EXPLAIN."
+
+    messages = _hint_agent(agent, monkeypatch, suggest)
 
     async def generate(
         _agent: Agent, prompt: llm.ChatContext, _tools: list[llm.Tool], _settings: ModelSettings
     ) -> AsyncIterator[str | llm.ChatChunk]:
-        nonlocal generations
-        generations += 1
-        assert any(
-            HINT_SEPARATOR in (item.text_content or "")
+        # The live prompt no longer asks for a hint, and nothing in it mentions a separator.
+        assert not any(
+            "HINT" in (item.text_content or "")
             for item in prompt.items
             if isinstance(item, llm.ChatMessage)
         )
         yield "How would "
         yield llm.ChatChunk(
-            id="question", delta=llm.ChoiceDelta(role="assistant", content="you index it?[[HI")
+            id="q", delta=llm.ChoiceDelta(role="assistant", content="you index it?")
         )
-        yield llm.ChatChunk(
-            id="hint", delta=llm.ChoiceDelta(role="assistant", content="NT]]I would start ")
-        )
-        yield "with EXPLAIN."
 
-    monkeypatch.setattr(agent, "_on_hint", capture)
     monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
     stream = agent.llm_node(context, [], ModelSettings())
     assert await anext(stream) == "How would "
     assert messages == [("pending", None)]
-    voice = [chunk async for chunk in stream]
-    assert len(voice) == 1
-    assert isinstance(question := voice[0], llm.ChatChunk)
-    assert question.delta is not None
-    assert question.delta.content == "you index it?"
-    assert generations == 1
+    rest = [chunk async for chunk in stream]
+    assert len(rest) == 1
+    assert isinstance(rest[0], llm.ChatChunk)
+    assert rest[0].delta is not None
+    assert rest[0].delta.content == "you index it?"
+    assert agent._hint_task is not None
+    await agent._hint_task
+    assert asked == [([("candidate", "I have worked with PostgreSQL.")], "How would you index it?")]
     assert messages == [("pending", None), ("ready", "I would start with EXPLAIN.")]
-    assert not any(
-        HINT_SEPARATOR in (item.text_content or "")
-        for item in context.items
-        if isinstance(item, llm.ChatMessage)
-    )
     await recorder.close("user")
 
 
-def test_separator_can_be_split_at_any_boundary() -> None:
-    for split in range(len(HINT_SEPARATOR) + 1):
-        reply = ReplyStream()
-        assert reply.push("Question? " + HINT_SEPARATOR[:split]) == "Question? "
-        assert reply.push(HINT_SEPARATOR[split:] + "Private answer") == ""
-        assert reply.separated
-        assert reply.answer() == "Private answer"
+async def test_a_reply_without_a_question_has_no_hint_request(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, _, recorder = setup
+    calls = 0
+
+    async def suggest(_dialogue: list[tuple[str, str]], _reply: str) -> str | None:
+        nonlocal calls
+        calls += 1
+        return "unused"
+
+    messages = _hint_agent(agent, monkeypatch, suggest)
+
+    async def generate(*_args: object) -> AsyncIterator[str]:
+        yield "Thank you, that is all for today."
+
+    monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
+    await _run(agent, _ctx(agent))
+    assert agent._hint_task is None
+    assert calls == 0
+    assert messages == [("pending", None), ("empty", None)]
+    await recorder.close("user")
 
 
-def test_empty_hint_has_no_spoken_suffix() -> None:
-    reply = ReplyStream()
-    assert reply.push("Goodbye. " + HINT_SEPARATOR) == "Goodbye. "
-    assert reply.separated
-    assert reply.answer() == ""
+async def test_a_failed_hint_request_reports_unavailable_but_the_voice_goes_on(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, _, recorder = setup
+
+    async def suggest(_dialogue: list[tuple[str, str]], _reply: str) -> str | None:
+        raise RuntimeError("provider down")
+
+    messages = _hint_agent(agent, monkeypatch, suggest)
+
+    async def generate(*_args: object) -> AsyncIterator[str]:
+        yield "What is an index?"
+
+    monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
+    assert await _run(agent, _ctx(agent)) == ["What is an index?"]
+    assert agent._hint_task is not None
+    await agent._hint_task
+    assert messages == [("pending", None), ("unavailable", None)]
+    await recorder.close("user")
+
+
+async def test_the_next_reply_drops_a_hint_that_is_still_being_written(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    agent, _, recorder = setup
+    gate = asyncio.Event()
+    answers = iter(["stale answer", "fresh answer"])
+
+    async def suggest(_dialogue: list[tuple[str, str]], _reply: str) -> str | None:
+        answer = next(answers)
+        if answer == "stale answer":
+            await gate.wait()
+        return answer
+
+    messages = _hint_agent(agent, monkeypatch, suggest)
+
+    async def generate(*_args: object) -> AsyncIterator[str]:
+        yield "Why?"
+
+    monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
+    await _run(agent, _ctx(agent))
+    first = agent._hint_task
+    await asyncio.sleep(0)
+    await _run(agent, _ctx(agent))
+    assert agent._hint_task is not first
+    assert agent._hint_task is not None
+    await agent._hint_task
+    gate.set()
+    assert first is not None
+    await asyncio.gather(first, return_exceptions=True)
+    assert [m for m in messages if m[0] == "ready"] == [("ready", "fresh answer")]
+    await recorder.close("user")
+
+
+def _roles(ctx: llm.ChatContext) -> list[str]:
+    return [item.role for item in ctx.items if isinstance(item, llm.ChatMessage)]
+
+
+async def test_greeting_request_gets_a_synthetic_user_turn(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, _, recorder = setup
+    context = _ctx(agent)
+    prompts: list[llm.ChatContext] = []
+
+    async def generate(
+        _agent: Agent, prompt: llm.ChatContext, _tools: list[llm.Tool], _settings: ModelSettings
+    ) -> AsyncIterator[str]:
+        prompts.append(prompt)
+        yield "Hello."
+
+    monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
+    assert [chunk async for chunk in agent.llm_node(context, [], ModelSettings())] == ["Hello."]
+    assert _roles(prompts[0]) == ["system", "user"]
+    assert prompts[0].items[-1].text_content == SYNTHETIC_USER_TURN  # type: ignore[union-attr]
+    assert _roles(context) == ["system"]  # the session history is untouched
+    await recorder.close("user")
+
+
+def test_synthetic_user_turn_keeps_reply_instructions_last() -> None:
+    ctx = llm.ChatContext()
+    ctx.add_message(role="system", content="You interview.")
+    ctx.add_message(role="assistant", content="Hello.")
+    ctx.add_message(role="system", content="Welcome them back.")
+    assert _roles(with_user_turn(ctx)) == ["system", "assistant", "user", "system"]
+
+
+def test_context_with_a_user_turn_is_left_alone() -> None:
+    ctx = llm.ChatContext()
+    ctx.add_message(role="system", content="You interview.")
+    ctx.add_message(role="user", content="Hi.")
+    assert _roles(with_user_turn(ctx)) == ["system", "user"]
+
+
+async def test_cancelled_buffered_tts_closes_the_upstream_stream(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from livekit import rtc
+
+    agent, _, _ = setup
+    monkeypatch.setattr(agent, "_tts_start_buffer_s", 0.25)
+    started = asyncio.Event()
+    closed = asyncio.Event()
+    release = asyncio.Event()
+
+    async def audio(*_args: object) -> AsyncIterator[rtc.AudioFrame]:
+        try:
+            yield rtc.AudioFrame(b"\0\0" * 320, 16000, 1, 320)
+            started.set()
+            await release.wait()
+        finally:
+            closed.set()
+
+    async def text() -> AsyncIterator[str]:
+        yield "Hello."
+
+    monkeypatch.setattr(Agent.default, "tts_node", staticmethod(audio))
+    stream = agent.tts_node(text(), ModelSettings())
+    output = asyncio.ensure_future(anext(stream))
+    await started.wait()
+    output.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await output
+    assert closed.is_set()
+
+
+async def test_transcript_is_refined_before_language_and_reply_instructions(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder],
+) -> None:
+    agent, _, _ = setup
+
+    def refine(message: llm.ChatMessage) -> None:
+        message.content = ["A unique key can include null."]
+
+    agent._refine_transcript = refine
+    context = _ctx(agent)
+    message = llm.ChatMessage(role="user", content=["уникальный ключ"])
+    await agent.on_user_turn_completed(context, message)
+    assert message.text_content == "A unique key can include null."
+    assert len(context.items) == 1

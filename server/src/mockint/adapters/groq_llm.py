@@ -1,6 +1,9 @@
-"""ChatLLM over OpenRouter's OpenAI-compatible chat completions API."""
+"""ChatLLM over Groq's OpenAI-compatible chat completions API."""
 
+import asyncio
 import json
+import logging
+import time
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, overload
 
@@ -14,34 +17,71 @@ class LLMError(RuntimeError):
     """The provider failed or kept returning output that does not fit the schema."""
 
 
-class OpenRouterChatLLM:
+logger = logging.getLogger(__name__)
+
+
+class GroqChatLLM:
     def __init__(
         self,
         client: httpx2.AsyncClient,
         *,
-        fallback_models: Sequence[str] = (),
         schema_retries: int = 1,
+        reasoning_effort: str = "low",
+        max_completion_tokens: int = 4096,
     ) -> None:
-        """``client`` has ``base_url`` (``https://openrouter.ai/api/v1``) and the auth header."""
+        """``client`` has ``base_url`` (``https://api.groq.com/openai/v1``) and the auth header.
+
+        One instance per role: its own connection pool and its own reasoning effort.
+        """
         self._client = client
-        self._fallbacks = list(fallback_models)
         self._schema_retries = schema_retries
+        self._reasoning_effort = reasoning_effort
+        self._max_completion_tokens = max_completion_tokens
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
 
     def _body(self, messages: Sequence[ChatMessage], model: str, **extra: Any) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": model,
             "messages": [m.model_dump() for m in messages],
+            "reasoning_effort": self._reasoning_effort,
+            "include_reasoning": False,
+            "max_completion_tokens": self._max_completion_tokens,
             **extra,
         }
-        if self._fallbacks:
-            body["models"] = [model, *self._fallbacks]
         return body
 
     async def _post(self, body: dict[str, Any]) -> str:
         try:
-            resp = await self._client.post("/chat/completions", json=body)
+            started = time.perf_counter()
+            for attempt in range(3):
+                resp = await self._client.post("/chat/completions", json=body)
+                if resp.status_code != 429 or attempt == 2:
+                    break
+                # Only batch work uses this adapter; the live voice SDK never queues here.
+                delay = float(resp.headers.get("retry-after", "10"))
+                if delay > 60:
+                    break
+                logger.warning("groq_batch_rate_limit retry_in_s=%.1f", delay)
+                await asyncio.sleep(max(1, delay))
             resp.raise_for_status()
-            content = resp.json()["choices"][0]["message"]["content"]
+            usage = resp.json().get("usage", {})
+            logger.info(
+                "groq_llm model=%s input_tokens=%d output_tokens=%d "
+                "latency_ms=%.0f estimated_usd=%.6f",
+                body["model"],
+                usage.get("prompt_tokens", 0),
+                usage.get("completion_tokens", 0),
+                (time.perf_counter() - started) * 1000,
+                (usage.get("prompt_tokens", 0) * 0.15 + usage.get("completion_tokens", 0) * 0.60)
+                / 1_000_000,
+            )
+            choice = resp.json()["choices"][0]
+            content = choice["message"]["content"]
+            if choice.get("finish_reason") == "length":
+                # Reasoning plus the answer did not fit: a cut-off JSON would fail to parse anyway.
+                raise LLMError("the completion was cut off at max_completion_tokens")
         except (httpx2.HTTPError, KeyError, IndexError, ValueError) as exc:
             raise LLMError(f"chat completion failed: {exc}") from exc
         if not isinstance(content, str):

@@ -41,8 +41,13 @@ async def request_evaluation(
     """
     if await sessions.get(user_id, session_id) is None:
         return None
-    await reports.get_or_create(user_id, session_id)
+    try:
+        await reports.get_or_create(user_id, session_id)
+    except KeyError:
+        return None
     record = await reports.set_status(user_id, session_id, ReportStatus.PENDING)
+    if record is None:
+        return None
     await jobs.enqueue(
         user_id,
         EVALUATE_JOB,

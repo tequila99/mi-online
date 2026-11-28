@@ -2,10 +2,10 @@ import uvicorn
 from fastapi import FastAPI
 
 from mockint import __version__
+from mockint.adapters.groq_tts import GroqWordingSynthesizer
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
 from mockint.adapters.null_pronunciation import NullPronunciationScorer
-from mockint.adapters.openai_compat_tts import OpenAICompatTTS
 from mockint.adapters.postgres.auth import PostgresAuth
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.job_queue import PostgresJobQueue
@@ -23,9 +23,11 @@ from mockint.api.deps import Services
 from mockint.application.cv import CVService
 from mockint.application.interview_assistant import InterviewAssistant
 from mockint.application.sessions import SessionService
+from mockint.bootstrap.groq import groq_client
 from mockint.bootstrap.livekit_tokens import LiveKitTokenIssuer
 from mockint.bootstrap.llm import build_chat_llm
 from mockint.config import Settings
+from mockint.domain.session import InterviewerVoice
 
 
 def build_services(settings: Settings) -> Services:
@@ -36,7 +38,6 @@ def build_services(settings: Settings) -> Services:
     sessions = PostgresSessionRepository(db)
     # The agent records events under <blob_root>/sessions/<session_id>/events.jsonl.
     events = JsonlSessionEventLog(settings.blob_root / "sessions")
-    llm = build_chat_llm(settings)
     tokens = LiveKitTokenIssuer(
         api_key=settings.livekit_api_key,
         api_secret=settings.livekit_api_secret.get_secret_value(),
@@ -53,6 +54,7 @@ def build_services(settings: Settings) -> Services:
             settings.app_url,
             mail_key=settings.notisend_api_key.get_secret_value(),
             sender=settings.from_email,
+            allowed_emails=settings.allowed_emails,
         )
         if jwt_secret
         else None
@@ -72,7 +74,7 @@ def build_services(settings: Settings) -> Services:
             blobs=blobs,
             cvs=cvs,
             extractor=PypdfTextExtractor(),
-            llm=llm,
+            llm=build_chat_llm(settings),
             model=settings.cv_parser_model,
             max_bytes=settings.cv_max_bytes,
         ),
@@ -82,15 +84,20 @@ def build_services(settings: Settings) -> Services:
             events=events,
             tokens=tokens,
             assistant=InterviewAssistant(
-                llm if settings.openrouter_api_key.get_secret_value() else None,
-                settings.interviewer_model,
+                build_chat_llm(settings) if settings.groq_api_key.get_secret_value() else None,
+                settings.scenario_model,
+                hint_model=settings.hint_model,
             ),
         ),
         user_id=settings.default_user_id,
         api_key=settings.api_key.get_secret_value(),
         allow_unauthenticated=settings.allow_unauthenticated,
         auth=auth,
-        synthesize_wording=OpenAICompatTTS(settings).synthesize,
+        synthesize_wording=GroqWordingSynthesizer(
+            groq_client(settings, timeout=45.0),
+            model=settings.tts_model,
+            default_voice=InterviewerVoice.DANIEL,
+        ).synthesize,
     )
 
 

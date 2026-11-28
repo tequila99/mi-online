@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
-import { authRequest } from '@/api/auth'
+import { authRequest, isEmailNotAllowed } from '@/api/auth'
 import PasswordInput from '@/components/PasswordInput.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -67,6 +67,8 @@ async function submit(): Promise<void> {
       await router.replace({ name: 'interviews' })
     } else if (response.status === 401) {
       error.value = t('auth.invalidCredentials')
+    } else if (await isEmailNotAllowed(response)) {
+      error.value = t('auth.notAllowed')
     } else if (response.status === 403 && !registering.value) {
       error.value = t('auth.confirmFirst')
     } else if (response.status === 422) {
@@ -102,7 +104,7 @@ async function submit(): Promise<void> {
             :autocomplete="registering ? 'new-password' : 'current-password'"
             :minlength="registering ? 12 : 1"
           />
-          <q-btn unelevated class="app-action" type="submit" :loading="busy" :label="registering ? t('auth.sendLink') : t('auth.signIn')" />
+          <q-btn unelevated class="app-action app-mobile-wide" type="submit" :loading="busy" :label="registering ? t('auth.sendLink') : t('auth.signIn')" />
           <q-btn flat no-caps :disable="busy" :label="registering ? t('auth.existingAccount') : t('auth.createAccount')" @click="toggleMode" />
           <div v-if="!registering">
             <q-btn flat no-caps :label="t('auth.forgotPassword')" :to="{ name: 'forgot-password' }" />

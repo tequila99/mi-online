@@ -1,0 +1,99 @@
+# Manual only for now: checks, three images to GHCR, rollout on the server over SSH (docs/deploy.md).
+# Runs for the branch picked in the Actions UI; a tag redeploys already built images (rollback).
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing image tag (commit SHA) to redeploy; empty builds the current commit"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: inputs.tag == ''
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - image: mockint-api
+            context: server
+            target: api
+          - image: mockint-agent
+            context: server
+            target: agent
+          - image: mockint-web
+            context: web
+            target: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: name
+        run: echo "prefix=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          push: true
+          tags: |
+            ${{ steps.name.outputs.prefix }}/${{ matrix.image }}:${{ github.sha }}
+            ${{ steps.name.outputs.prefix }}/${{ matrix.image }}:latest
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  deploy:
+    needs: build
+    # Runs after a build, or alone for a manual redeploy of an existing tag.
+    if: always() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.tag != ''))
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: ${{ inputs.tag || github.sha }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate tag
+        run: '[[ "$TAG" =~ ^[0-9a-f]{7,40}$|^latest$ ]] || { echo "bad tag: $TAG" >&2; exit 1; }'
+      - name: SSH key
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Upload stack files
+        run: |
+          scp -i ~/.ssh/id_deploy infra/deploy/{compose.yml,Caddyfile,livekit.yaml,deploy.sh,backup.sh,env.production.example} \
+            "$DEPLOY_USER@$DEPLOY_HOST:/opt/mockint/"
+      - name: Roll out
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        # The job token lets the server pull private images; it is dropped right after the rollout.
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker login ghcr.io -u '$GHCR_USER' --password-stdin >/dev/null \
+             && chmod +x /opt/mockint/*.sh \
+             && /opt/mockint/deploy.sh '$TAG'; status=\$?; docker logout ghcr.io >/dev/null; exit \$status"

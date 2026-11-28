@@ -4,7 +4,7 @@ import asyncio
 import logging
 import shutil
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from livekit.agents.voice.turn import TurnHandlingOptions
 
 from mockint.agent.plugins.stt import PendingSegments
 from mockint.agent.recorder import AgentMessage, EndReason, SessionRecorder, UserMessage
+from mockint.agent.segment import Segment
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,15 @@ def build_session(
             "max_delay": turns.endpointing_max_s,
         },
         # Plain VAD interruptions: "adaptive" needs LiveKit Cloud inference.
-        "interruption": {"enabled": True, "mode": "vad"},
+        "interruption": {
+            "enabled": True,
+            "mode": "vad",
+            # Ignore brief noise/backchannels without waiting for batch STT words.
+            "min_duration": 0.8,
+            "min_words": 0,
+            "resume_false_interruption": True,
+            "false_interruption_timeout": 0.5,
+        },
         "preemptive_generation": {"enabled": turns.preemptive_generation},
     }
     return AgentSession[None](stt=stt_, llm=llm_, tts=tts_, vad=vad_, turn_handling=turn_handling)
@@ -67,10 +76,16 @@ class RecorderBinding:
     """Translates AgentSession events into recorder calls, strictly in arrival order."""
 
     def __init__(
-        self, session: AgentSession[None], recorder: SessionRecorder, pending: PendingSegments
+        self,
+        session: AgentSession[None],
+        recorder: SessionRecorder,
+        pending: PendingSegments,
+        *,
+        refine_turn: Callable[[float | None], list[Segment]] | None = None,
     ) -> None:
         self._recorder = recorder
         self._pending = pending
+        self._refine_turn = refine_turn
         self._chain: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._chain.set_result(None)
         session.on("conversation_item_added", self._on_item)
@@ -110,7 +125,15 @@ class RecorderBinding:
             async def user_step() -> None:
                 if not await self._pending.wait_idle(SEGMENT_WAIT_S):
                     logger.warning("user turn committed with a segment still transcribing")
-                self._recorder.on_user_message(msg)
+                current = msg
+                if self._refine_turn is not None:
+                    corrected = self._refine_turn(msg.stopped_speaking_at)
+                    if corrected:
+                        self._recorder.refine_user_turn(corrected, msg.stopped_speaking_at)
+                        text = " ".join(s.transcript.text for s in corrected)
+                        item.content = [text]
+                        current = replace(msg, text=text)
+                self._recorder.on_user_message(current)
 
             self._then(user_step)
         elif item.role == "assistant":
@@ -144,6 +167,9 @@ class RecorderBinding:
         reason = _CLOSE_REASONS.get(ev.reason, "disconnect")
 
         async def step() -> None:
+            if self._refine_turn is not None:
+                corrected = self._refine_turn(None)
+                self._recorder.refine_user_turn(corrected, None)
             await self._recorder.close(reason)
 
         self._then(step)

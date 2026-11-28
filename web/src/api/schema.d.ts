@@ -312,7 +312,8 @@ export interface paths {
         get: operations["getReport"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Report */
+        delete: operations["deleteReport"];
         options?: never;
         head?: never;
         patch?: never;
@@ -438,7 +439,8 @@ export interface paths {
         get: operations["getSession"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Session */
+        delete: operations["deleteSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -804,6 +806,8 @@ export interface components {
         FictionalRole: {
             /** Company */
             company: string;
+            /** Interviewer Name */
+            interviewer_name?: string | null;
             /** Position */
             position: string;
         };
@@ -883,9 +887,10 @@ export interface components {
         InterviewStage: "small_talk" | "experience" | "technical" | "candidate_questions" | "wrap_up";
         /**
          * InterviewerVoice
+         * @description Orpheus voices. The server assigns one per interview (``application.voices``).
          * @enum {string}
          */
-        InterviewerVoice: "american_female" | "american_male" | "british_female" | "british_male";
+        InterviewerVoice: "autumn" | "diana" | "hannah" | "austin" | "daniel" | "troy";
         /** Issue */
         Issue: {
             category: components["schemas"]["IssueCategory"];
@@ -2270,11 +2275,50 @@ export interface operations {
             };
         };
     };
+    deleteReport: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getReportWordingAudio: {
         parameters: {
-            query?: {
-                voice?: components["schemas"]["InterviewerVoice"] | null;
-            };
+            query?: never;
             header?: {
                 "x-api-key"?: string | null;
                 authorization?: string | null;
@@ -2293,7 +2337,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "audio/mpeg": string;
+                    "audio/wav": string;
                 };
             };
             /** @description Not Found */
@@ -2586,6 +2630,56 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

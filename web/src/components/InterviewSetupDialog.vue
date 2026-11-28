@@ -8,7 +8,6 @@ import { useI18n } from 'vue-i18n'
 import { api, type Schemas, type SessionConfig } from '@/api/client'
 import { describeError } from '@/api/errors'
 import { removedResumeKey } from '@/features/cv/useResumeDeletion'
-import { readVoice } from '@/features/settings/preferences'
 
 const { t } = useI18n()
 
@@ -105,7 +104,6 @@ async function start(): Promise<void> {
         config: {
           ...draft,
           interview_language: 'en',
-          interviewer_voice: readVoice(),
           mode: hintsEnabled.value ? 'learning' : 'realism',
           ...(title.value.trim() ? { title: title.value.trim() } : {}),
         },
@@ -223,9 +221,9 @@ async function start(): Promise<void> {
       <q-card-section class="q-pt-none">
         <q-toggle v-model="hintsEnabled" :label="t('interviews.enableHints')" />
       </q-card-section>
-      <q-card-actions class="q-pa-md q-pt-none">
+      <q-card-actions class="q-pa-md q-pt-none app-bottom-actions">
         <q-btn
-          size="lg" class="full-width app-action" no-caps unelevated
+          size="lg" class="full-width app-action app-mobile-wide" no-caps unelevated
           :icon="mdiPlay" :label="t('interviews.start')"
           :disable="!canStart" :loading="starting" @click="start"
         />

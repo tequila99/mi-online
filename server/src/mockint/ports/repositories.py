@@ -41,7 +41,7 @@ class CVRepository(Protocol):
 
     async def update_tags(self, user_id: UUID, cv_id: UUID, tags: list[str]) -> CVRecord | None: ...
 
-    async def delete(self, user_id: UUID, cv_id: UUID) -> str | None: ...
+    async def delete(self, user_id: UUID, cv_id: UUID) -> bool: ...
 
     async def update_parsed(
         self, user_id: UUID, cv_id: UUID, *, text: str | None, profile: dict[str, Any] | None
@@ -55,6 +55,10 @@ class SessionRepository(Protocol):
     ) -> SessionRecord: ...
 
     async def get(self, user_id: UUID, session_id: UUID) -> SessionRecord | None: ...
+
+    async def delete(self, user_id: UUID, session_id: UUID) -> bool:
+        """Deactivate an owned session; raise ValueError if it is active."""
+        ...
 
     async def list_recent(
         self, user_id: UUID, *, limit: int = 50, offset: int = 0
@@ -100,6 +104,10 @@ class ReportRepository(Protocol):
     async def get_or_create(self, user_id: UUID, session_id: UUID) -> ReportRecord: ...
 
     async def get(self, user_id: UUID, session_id: UUID) -> ReportRecord | None: ...
+
+    async def delete(self, user_id: UUID, session_id: UUID) -> bool:
+        """Deactivate the report without removing its versions or files."""
+        ...
 
     async def list_recent(
         self, user_id: UUID, *, limit: int = 50, offset: int = 0

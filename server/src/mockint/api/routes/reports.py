@@ -59,6 +59,13 @@ async def get_report(session_id: UUID, services: ServicesDep, user_id: UserDep) 
     return await _ready_report(session_id, services, user_id)
 
 
+@router.delete("/{session_id}", operation_id="deleteReport", status_code=204, responses=_NOT_FOUND)
+async def delete_report(session_id: UUID, services: ServicesDep, user_id: UserDep) -> Response:
+    if not await services.reports.delete(user_id, session_id):
+        raise HTTPException(404, "Report not found")
+    return Response(status_code=204)
+
+
 async def _ready_report(session_id: UUID, services: ServicesDep, user_id: UUID) -> Report:
     rec = await services.reports.get(user_id, session_id)
     if rec is None:
@@ -77,7 +84,7 @@ async def _ready_report(session_id: UUID, services: ServicesDep, user_id: UUID) 
         **_NOT_FOUND,
         200: {
             "content": {
-                "audio/mpeg": {
+                "audio/wav": {
                     "schema": {
                         "type": "string",
                         "format": "binary",
@@ -92,7 +99,6 @@ async def get_wording_audio(
     turn_seq: int,
     services: ServicesDep,
     user_id: UserDep,
-    voice: InterviewerVoice | None = None,
 ) -> Response:
     report = await _ready_report(session_id, services, user_id)
     wording = next((a.better_phrasing for a in report.answers if a.turn_seq == turn_seq), None)
@@ -106,12 +112,16 @@ async def get_wording_audio(
         raise HTTPException(404, "Suggested wording not found")
     if services.synthesize_wording is None:
         raise HTTPException(503, "Speech synthesis unavailable")
+    session = await services.sessions.get(user_id, session_id)
+    stored = session.config.interviewer_voice if session else None
+    # The interviewer's own voice; interviews from before voice assignment get the default.
+    voice = InterviewerVoice(stored) if stored in set(InterviewerVoice) else None
     try:
         audio = await services.synthesize_wording(text, voice)
     except httpx2.HTTPError as exc:
         logger.warning("Suggested wording synthesis failed for session %s", session_id)
         raise HTTPException(502, "Speech synthesis failed") from exc
-    return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{session_id}/status", operation_id="getReportStatus", responses=_NOT_FOUND)

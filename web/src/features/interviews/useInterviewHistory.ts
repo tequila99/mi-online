@@ -53,10 +53,21 @@ export function useInterviewHistory() {
     }
   }
 
+  function remove(): void {
+    // Reload from the beginning: the deleted row may have been the server's cursor.
+    request?.abort()
+    items.value = []
+    before = undefined
+    finished = false
+    failed.value = false
+    loaded.value = false
+    scrollKey.value++
+  }
+
   function retry(): void {
     failed.value = false
     scrollKey.value++
   }
 
-  return { search, items, failed, loaded, scrollKey, load, retry }
+  return { search, items, failed, loaded, scrollKey, load, retry, remove }
 }

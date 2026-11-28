@@ -12,12 +12,10 @@ import sys
 import time
 from pathlib import Path
 
-import httpx2
-
 from mockint.adapters.null_question_source import NullQuestionSource
-from mockint.adapters.openrouter_llm import OpenRouterChatLLM
 from mockint.application.director import InterviewDirector
 from mockint.application.text_interview import TextInterview
+from mockint.bootstrap.llm import build_chat_llm
 from mockint.config import Settings
 from mockint.domain.cv import CVProfile
 from mockint.domain.session import SessionConfig
@@ -64,12 +62,8 @@ async def main() -> None:
         profile=profile,
         questions=NullQuestionSource(),
     )
-    async with httpx2.AsyncClient(
-        base_url=settings.openrouter_base_url,
-        headers={"Authorization": f"Bearer {settings.openrouter_api_key.get_secret_value()}"},
-        timeout=60.0,
-    ) as client:
-        llm = OpenRouterChatLLM(client, fallback_models=settings.interviewer_fallback_models)
+    llm = build_chat_llm(settings, reasoning_effort=settings.interviewer_reasoning_effort)
+    try:
         interview = TextInterview(director, llm, settings.interviewer_model)
         interview.begin()
         shown = 0
@@ -96,6 +90,8 @@ async def main() -> None:
                 await _say(interview.answer(line))
             show_changes()
         print("\n[interview over]")
+    finally:
+        await llm.aclose()
 
 
 if __name__ == "__main__":

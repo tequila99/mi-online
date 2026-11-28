@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiStar, mdiStarHalfFull, mdiStarOutline } from '@mdi/js'
+import { mdiDeleteOutline, mdiStar, mdiStarHalfFull, mdiStarOutline } from '@mdi/js'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -8,7 +8,8 @@ import { formatDateTime } from '@/shared/format'
 
 const { t, n } = useI18n()
 
-const props = defineProps<{ interview: InterviewHistoryItem }>()
+const props = defineProps<{ interview: InterviewHistoryItem; deleting?: boolean }>()
+const emit = defineEmits<{ delete: [] }>()
 const topics = computed(() => props.interview.config.scope.join(', '))
 const interrupted = computed(() => props.interview.status === 'interrupted')
 const date = computed(() => props.interview.started_at ?? props.interview.created_at)
@@ -35,7 +36,8 @@ const ratingLabel = computed(() => {
   <div class="history-row">
     <q-item
       clickable
-      class="history-item app-list-card"
+      class="history-item"
+      draggable="false"
       :to="{ name: 'report', params: { id: interview.session_id } }"
     >
       <q-item-section avatar class="history-icon">
@@ -74,14 +76,26 @@ const ratingLabel = computed(() => {
         </div>
       </div>
     </q-item>
+    <q-btn
+      flat round dense :icon="mdiDeleteOutline" class="resume-delete"
+      :aria-label="t('interviews.deleteNamed', { name: interview.config.title ?? topics })"
+      :disable="deleting" @click="emit('delete')"
+    >
+      <q-tooltip>{{ t('common.delete') }}</q-tooltip>
+    </q-btn>
   </div>
 </template>
 
 <style scoped>
 .history-row {
-  padding-bottom: 8px;
+  display: flex;
+  align-items: center;
+  padding-right: 12px;
+  background: var(--app-surface);
 }
 .history-item {
+  flex: 1;
+  min-width: 0;
   min-height: 76px;
   align-items: center;
   padding: 12px;

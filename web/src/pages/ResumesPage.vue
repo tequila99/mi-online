@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { mdiDeleteOutline, mdiFileDocumentOutline, mdiPlus } from '@mdi/js'
-import { inject, onMounted, shallowRef, watch } from 'vue'
+import { mdiDeleteOutline, mdiFileDocumentOutline } from '@mdi/js'
+import { computed, inject, onMounted, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+
+import ListAddButton from '@/components/ListAddButton.vue'
+import ListSearch from '@/components/ListSearch.vue'
 
 import { api, type CVUploaded, type Schemas } from '@/api/client'
 import CvUploadDialog from '@/components/CvUploadDialog.vue'
@@ -14,6 +17,11 @@ type Resume = Schemas['CVSummary']
 
 const router = useRouter()
 const resumes = shallowRef<Resume[]>([])
+const search = shallowRef<string | null>('')
+const filteredResumes = computed(() => {
+  const query = search.value?.trim().toLocaleLowerCase() ?? ''
+  return resumes.value.filter((cv) => `${cv.title} ${cv.filename}`.toLocaleLowerCase().includes(query))
+})
 const loading = shallowRef(true)
 const failed = shallowRef(false)
 const uploadOpen = shallowRef(false)
@@ -54,6 +62,10 @@ function swipeDelete(cv: Resume, reset: () => void): void {
 
 <template>
   <q-page class="app-page resumes-page">
+    <ListSearch
+      v-model="search" :placeholder="t('resumes.searchPlaceholder')"
+      :label="t('resumes.search')"
+    />
     <div v-if="loading" class="flex flex-center q-pa-xl" role="status" :aria-label="t('resumes.loading')">
       <q-spinner color="primary" size="32px" />
     </div>
@@ -65,9 +77,11 @@ function swipeDelete(cv: Resume, reset: () => void): void {
 
     <p v-else-if="!resumes.length" class="resume-empty">{{ t('resumes.empty') }}</p>
 
+    <p v-else-if="!filteredResumes.length" class="resume-empty" role="status">{{ t('resumes.noMatches') }}</p>
+
     <q-list v-else :aria-label="t('resumes.list')">
       <q-slide-item
-        v-for="cv in resumes"
+        v-for="cv in filteredResumes"
         :key="cv.cv_id"
         class="app-list-card q-mb-sm"
         right-color="negative"
@@ -99,12 +113,7 @@ function swipeDelete(cv: Resume, reset: () => void): void {
       </q-slide-item>
     </q-list>
 
-    <q-page-sticky position="bottom-right" :offset="[20, 16]">
-      <q-btn
-        unelevated round :icon="mdiPlus" class="app-fab app-action"
-        :aria-label="t('resumes.add')" @click="uploadOpen = true"
-      />
-    </q-page-sticky>
+    <ListAddButton :label="t('resumes.add')" @click="uploadOpen = true" />
     <CvUploadDialog v-model="uploadOpen" @uploaded="openUploaded" />
   </q-page>
 </template>

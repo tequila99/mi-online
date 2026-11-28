@@ -14,7 +14,6 @@ up:
 	docker compose up -d --build --wait
 	@curl -fsS http://localhost:8000/api/health && echo
 	@curl -fsS -o /dev/null http://localhost:7880 && echo "livekit: ok"
-	@curl -fsS -o /dev/null http://localhost:8100/health && echo "speaches: ok"
 
 down:
 	docker compose down
@@ -105,7 +104,7 @@ interview-text:
 worker:
 	uv run --project server mockint-worker
 
-# Evaluator regression on the golden set, with the real models (costs OpenRouter requests).
+# Evaluator regression on the golden set, with the real models (costs Groq requests).
 eval-golden:
 	$(AGENT) server/scripts/eval_golden.py $(ARGS)
 

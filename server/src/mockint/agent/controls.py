@@ -21,7 +21,7 @@ class ControlError(Exception):
 
 
 class _RequestPayload(BaseModel):
-    kind: Literal["repeat", "simplify"]
+    kind: Literal["repeat"]
 
 
 class SessionControls:
@@ -45,7 +45,7 @@ class SessionControls:
             raise ControlError("only the candidate may control the interview")
 
     async def request(self, caller_identity: str, payload: str) -> str:
-        """ "Repeat" or "simplify": the interviewer says its last question again."""
+        """Repeat: the interviewer says its last question again."""
         self._check_caller(caller_identity)
         try:
             kind: RequestKind = _RequestPayload.model_validate_json(payload).kind

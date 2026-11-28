@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, field_validator
 
 from mockint.domain.common import CEFRLevel, LanguageTag, StrictModel, TolerantModel
 
@@ -27,10 +27,18 @@ class InterviewMode(StrEnum):
 
 
 class InterviewerVoice(StrEnum):
-    AMERICAN_FEMALE = "american_female"
-    AMERICAN_MALE = "american_male"
-    BRITISH_FEMALE = "british_female"
-    BRITISH_MALE = "british_male"
+    """Orpheus voices. The server assigns one per interview (``application.voices``)."""
+
+    AUTUMN = "autumn"
+    DIANA = "diana"
+    HANNAH = "hannah"
+    AUSTIN = "austin"
+    DANIEL = "daniel"
+    TROY = "troy"
+
+    @property
+    def is_female(self) -> bool:
+        return self in (InterviewerVoice.AUTUMN, InterviewerVoice.DIANA, InterviewerVoice.HANNAH)
 
 
 InterviewTitle = Annotated[
@@ -39,6 +47,9 @@ InterviewTitle = Annotated[
 
 
 class FictionalRole(StrictModel):
+    interviewer_name: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None
+    ) = None
     position: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=75)]
     company: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=75)]
 
@@ -56,7 +67,16 @@ class SessionConfig(StrictModel):
     title: InterviewTitle | None = None
     scenario: FictionalRole | None = None
     mode: InterviewMode = InterviewMode.REALISM
+    # Assigned by the server when the interview is created; a client value is overwritten.
     interviewer_voice: InterviewerVoice | None = None
+
+    @field_validator("interviewer_voice", mode="before")
+    @classmethod
+    def _forget_retired_voices(cls, value: object) -> object:
+        """Interviews created before ADR-004 stored Grok voices ("american_female"...)."""
+        if isinstance(value, str) and value not in InterviewerVoice.__members__.values():
+            return None
+        return value
 
     def snapshot(self) -> "SessionConfigSnapshot":
         return SessionConfigSnapshot.model_validate(self.model_dump(mode="json"))

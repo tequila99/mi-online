@@ -40,10 +40,13 @@ class Evaluator:
         *,
         language_model: str,
         technical_model: str,
+        technical_llm: ChatLLM | None = None,
         new_id: Callable[[], UUID] = uuid4,
         now: Callable[[], datetime] = utc_now,
     ) -> None:
         self._llm = llm
+        # A separate client for the second pass: independent passes share no connection.
+        self._technical_llm = technical_llm or llm
         self._language_model = language_model
         self._technical_model = technical_model
         self._new_id = new_id
@@ -62,7 +65,7 @@ class Evaluator:
                 model=self._language_model,
                 response_schema=LanguageEval,
             ),
-            self._llm.complete(
+            self._technical_llm.complete(
                 [
                     ChatMessage(role="system", content=TECHNICAL_SYSTEM),
                     ChatMessage(role="user", content=text),

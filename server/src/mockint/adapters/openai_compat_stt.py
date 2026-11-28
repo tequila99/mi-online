@@ -1,9 +1,10 @@
-"""BatchSTT over an OpenAI-compatible transcription endpoint (speaches, ADR-003 R2).
+"""BatchSTT over Groq's OpenAI-compatible transcription endpoint (ADR-003 R2).
 
 Asks for ``verbose_json`` with word timestamps, which the stock LiveKit OpenAI plugin
 does not request. Word offsets in the result are relative to the clip start.
 """
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -63,10 +64,14 @@ class OpenAICompatSTT:
         return self._parse(resp.json(), fallback_language=language or "und")
 
     def _parse(self, body: dict[str, Any], *, fallback_language: str) -> Transcript:
+        raw_language = str(body.get("language") or "").strip()
+        language = {"english": "en", "russian": "ru"}.get(raw_language.casefold(), raw_language)
+        if not re.fullmatch(r"[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*", language):
+            language = fallback_language
         segments: list[dict[str, Any]] = body.get("segments") or []
         kept = [s for s in segments if not self._is_hallucination(s)]
         if segments and not kept:
-            return Transcript(text="", language=body.get("language") or fallback_language)
+            return Transcript(text="", language=language)
 
         dropped = [(float(s["start"]), float(s["end"])) for s in segments if s not in kept]
         words = [
@@ -84,9 +89,7 @@ class OpenAICompatSTT:
             if dropped
             else str(body.get("text", "")).strip()
         )
-        return Transcript(
-            text=text, language=body.get("language") or fallback_language, words=words
-        )
+        return Transcript(text=text, language=language, words=words)
 
     def _is_hallucination(self, segment: dict[str, Any]) -> bool:
         """Whisper invents text on silence/noise; both signals must agree to drop a segment."""

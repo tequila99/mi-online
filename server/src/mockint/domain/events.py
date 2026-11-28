@@ -77,6 +77,7 @@ class AgentTurnPayload(TolerantModel):
 
 
 class UserRequestPayload(TolerantModel):
+    # Retain the removed simplify value for reading historical session logs only.
     kind: Literal["repeat", "simplify", "subtitles_on", "subtitles_off"]
 
 

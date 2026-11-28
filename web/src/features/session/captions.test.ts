@@ -39,6 +39,6 @@ describe('upsertCaption', () => {
 
 describe('requestPayload', () => {
   it('serialises the kind the agent expects', () => {
-    expect(JSON.parse(requestPayload('simplify'))).toEqual({ kind: 'simplify' })
+    expect(JSON.parse(requestPayload('repeat'))).toEqual({ kind: 'repeat' })
   })
 })

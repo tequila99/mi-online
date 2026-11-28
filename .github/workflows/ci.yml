@@ -1,0 +1,41 @@
+# `make check` on every push and pull request; deploy.yml reuses it as its first job.
+name: CI
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+  workflow_call:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    services:
+      # Database tests use mockint_test on this server (conftest creates it).
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: mockint
+          POSTGRES_PASSWORD: mockint
+          POSTGRES_DB: mockint
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U mockint" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.8"
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: uv python install 3.12
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: make check

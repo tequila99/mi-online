@@ -16,14 +16,10 @@ from mockint.domain.cv import CVProfile
 from mockint.domain.session import InterviewStage, SessionConfig
 from mockint.ports import QuestionSource
 
-RequestKind = Literal["repeat", "simplify"]
+RequestKind = Literal["repeat"]
 
 _REQUEST_NOTES: dict[RequestKind, str] = {
     "repeat": "The candidate asked you to repeat. Say your last question again, same words.",
-    "simplify": (
-        "The candidate did not understand. Rephrase your last question with simpler words "
-        "and shorter sentences."
-    ),
 }
 
 
@@ -35,10 +31,12 @@ class InterviewDirector:
         clock: Callable[[], float],
         profile: CVProfile | None = None,
         questions: QuestionSource | None = None,
+        session_brief: str = "",
     ) -> None:
         self._config = config
         self._profile = profile
         self._questions = questions
+        self._session_brief = session_brief
         self._machine = StageMachine(config.duration_min * 60.0, clock)
         self._asked: list[str] = []
 
@@ -75,7 +73,11 @@ class InterviewDirector:
                 asked=self._asked,
             )
         return build_instructions(
-            self._config, self.stage, profile=self._profile, suggestions=suggestions
+            self._config,
+            self.stage,
+            profile=self._profile,
+            suggestions=suggestions,
+            session_brief=self._session_brief,
         )
 
     def user_turn_note(self, text: str, language: str | None = None) -> str | None:

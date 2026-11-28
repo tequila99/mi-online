@@ -1,7 +1,6 @@
 import { onScopeDispose, shallowRef } from 'vue'
 
 import { api } from '@/api/client'
-import { readVoice } from '@/features/settings/preferences'
 
 export function useWordingPlayback(onError: () => void) {
   const active = shallowRef<number>()
@@ -52,9 +51,8 @@ export function useWordingPlayback(onError: () => void) {
     active.value = turnSeq
     loading.value = true
     try {
-      const voice = readVoice()
       const { data, response } = await api.GET('/api/reports/{session_id}/answers/{turn_seq}/wording-audio', {
-        params: { path: { session_id: sessionId, turn_seq: turnSeq }, query: voice ? { voice } : {} },
+        params: { path: { session_id: sessionId, turn_seq: turnSeq } },
         parseAs: 'blob' as const,
         signal: pending.signal,
       })

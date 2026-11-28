@@ -60,6 +60,13 @@ def test_prompt_differs_by_stage_level_and_mode() -> None:
     assert "Never correct" not in learning
 
 
+def test_only_wrap_up_may_say_goodbye() -> None:
+    config = _config()
+    assert "never say goodbye" in build_instructions(config, InterviewStage.SMALL_TALK)
+    assert "never say goodbye" in build_instructions(config, InterviewStage.TECHNICAL)
+    assert "never say goodbye" not in build_instructions(config, InterviewStage.WRAP_UP)
+
+
 def test_prompt_without_cv_asks_instead() -> None:
     assert "no CV" in build_instructions(_config())
 
@@ -155,10 +162,8 @@ async def test_text_interview_notes_for_russian_and_requests() -> None:
     assert llm.calls[0][-1].role == "system"
     assert "continue in English" in llm.calls[0][-1].content
 
-    await _collect(interview.request("simplify"))
-    assert "simpler words" in llm.calls[1][-1].content
     await _collect(interview.request("repeat"))
-    assert "repeat" in llm.calls[2][-1].content.lower()
+    assert "repeat" in llm.calls[1][-1].content.lower()
 
 
 @pytest.mark.parametrize("minutes", [15, 30, 45])

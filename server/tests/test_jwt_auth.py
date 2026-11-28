@@ -38,6 +38,7 @@ async def test_email_confirmation_and_cookie_session(
             app_url=public_origin,
             notisend_api_key=SecretStr("test-api-key"),
             from_email="no-reply@example.com",
+            auth_allowed_emails="candidate@example.com,rejected@example.com,unknown@example.com",
         )
     )
     transport = httpx2.ASGITransport(app=app)
@@ -145,3 +146,79 @@ async def test_email_confirmation_and_cookie_session(
                 f"{auth}/login", headers=origin, json={**credentials, "password": new_password}
             )
         ).status_code == 204
+
+
+async def test_access_list_limits_registration_login_and_refresh(
+    engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests: list[dict[str, Any]] = []
+    original_post = httpx2.AsyncClient.post
+
+    async def mock_post(client: httpx2.AsyncClient, url: str, **kwargs: Any) -> httpx2.Response:
+        if url != NOTISEND_URL:
+            return await original_post(client, url, **kwargs)
+        requests.append(kwargs)
+        return httpx2.Response(201, request=httpx2.Request("POST", url))
+
+    monkeypatch.setattr(httpx2.AsyncClient, "post", mock_post)
+    origin_url = "http://localhost:9000"
+
+    def app_with(allowed: str) -> Any:
+        return create_app(
+            Settings(
+                _env_file=None,
+                database_url=engine.url.render_as_string(hide_password=False),
+                blob_root=tmp_path,
+                auth_jwt_secret=SecretStr("jwt-test-signing-secret-at-least-32-bytes"),
+                app_url=origin_url,
+                notisend_api_key=SecretStr("test-api-key"),
+                from_email="no-reply@example.com",
+                auth_allowed_emails=allowed,
+            )
+        )
+
+    auth = "/api/auth"
+    origin = {"Origin": origin_url}
+    credentials = {"email": "Candidate@Example.com", "password": "candidate-passphrase"}
+    stranger = {"email": "stranger@example.com", "password": "stranger-passphrase"}
+    transport = httpx2.ASGITransport(app=app_with(" candidate@example.com , other@example.com,"))
+    async with httpx2.AsyncClient(transport=transport, base_url=origin_url) as client:
+        denied = await client.post(f"{auth}/register", headers=origin, json=stranger)
+        assert denied.status_code == 403
+        assert denied.json() == {"detail": "Email is not on the access list"}
+        assert (
+            await client.post(f"{auth}/login", headers=origin, json=stranger)
+        ).status_code == 403
+        assert (
+            await client.post(
+                f"{auth}/forgot-password", headers=origin, json={"email": stranger["email"]}
+            )
+        ).status_code == 403
+        assert requests == []
+
+        assert (
+            await client.post(f"{auth}/register", headers=origin, json=credentials)
+        ).status_code == 202
+        link = requests[-1]["json"]["text"].strip().splitlines()[-1]
+        token = link.removeprefix(f"{origin_url}/#/confirm?token=")
+        assert (
+            await client.post(f"{auth}/confirm", headers=origin, json={"token": token})
+        ).status_code == 204
+        assert (
+            await client.post(f"{auth}/login", headers=origin, json=credentials)
+        ).status_code == 204
+        refresh = client.cookies.get("mockint_refresh")
+
+    # The email is removed from the list: the session ends at refresh and login is refused.
+    # An empty list closes the sign-in for everyone.
+    for allowed in ("other@example.com", ""):
+        transport = httpx2.ASGITransport(app=app_with(allowed))
+        async with httpx2.AsyncClient(transport=transport, base_url=origin_url) as client:
+            assert (
+                await client.post(
+                    f"{auth}/refresh", headers={**origin, "Cookie": f"mockint_refresh={refresh}"}
+                )
+            ).status_code == 401
+            assert (
+                await client.post(f"{auth}/login", headers=origin, json=credentials)
+            ).status_code == 403

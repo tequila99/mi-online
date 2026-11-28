@@ -1,7 +1,8 @@
 from pathlib import Path
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,7 +16,9 @@ class Settings(BaseSettings):
     livekit_api_key: str = "devkey"
     livekit_api_secret: SecretStr = SecretStr("")
 
-    openrouter_api_key: SecretStr = SecretStr("")
+    # One provider for every model call (ADR-004): speech recognition, LLM and speech synthesis.
+    groq_api_key: SecretStr = SecretStr("")
+    groq_base_url: str = "https://api.groq.com/openai/v1"
 
     # Legacy owner key for API integrations. Open mode is available without JWT for local runs.
     api_key: SecretStr = SecretStr("")
@@ -24,37 +27,37 @@ class Settings(BaseSettings):
     app_url: str = "http://localhost:9000"
     notisend_api_key: SecretStr = SecretStr("")
     from_email: str = ""
+    # Comma-separated emails allowed to register and sign in; empty closes the sign-in.
+    auth_allowed_emails: str = ""
 
-    openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    cv_parser_model: str = "google/gemini-2.5-flash-lite"
+    cv_parser_model: str = "openai/gpt-oss-20b"
+    # Fictional company, role and interviewer name for an interview without a manual title.
+    scenario_model: str = "openai/gpt-oss-20b"
     cv_max_bytes: int = 5 * 1024 * 1024
     livekit_token_ttl_s: int = 3600
 
     blob_root: Path = Path("./data/blobs")
     default_user_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
 
-    # Voice loop (ADR-003). speaches serves both STT and TTS via an OpenAI-compatible API.
-    speech_base_url: str = "http://localhost:8100/v1"
-    speech_api_key: SecretStr = SecretStr("not-needed")
-    stt_model: str = "deepdml/faster-whisper-large-v3-turbo-ct2"
+    # Voice loop: Groq Whisper STT, Groq gpt-oss interviewer, Groq Orpheus TTS.
+    stt_model: str = "whisper-large-v3-turbo"
     # Language hint for the live loop: skips Whisper language detection (~0.24 s) and its
     # misfires on accented English. Switching to Russian is detected separately (S4).
     stt_language: str | None = "en"
     stt_no_speech_threshold: float = 0.6
     stt_logprob_threshold: float = -1.0
-    tts_model: str = "speaches-ai/Kokoro-82M-v1.0-ONNX"
-    tts_voice: str = "af_heart"
-    tts_speed: float = 1.0
-    interviewer_model: str = "google/gemini-2.5-flash-lite"
-    # Tried by OpenRouter when the primary model fails, e.g. 429 from a shared upstream pool.
-    interviewer_fallback_models: list[str] = [
-        "google/gemini-3.1-flash-lite",
-        "meta-llama/llama-4-maverick",
-    ]
+    tts_start_buffer_s: float = Field(default=0.1, ge=0.0, le=1.0)
+    tts_model: str = "canopylabs/orpheus-v1-english"
+    # The spoken reply only; the candidate's hint is a separate call (hint_model).
+    interviewer_model: str = "openai/gpt-oss-120b"
+    interviewer_reasoning_effort: Literal["low", "medium", "high"] = "low"
+    hint_model: str = "openai/gpt-oss-120b"
 
     # Post-session evaluator (plan S6): two independent passes with their own models.
-    evaluator_language_model: str = "google/gemini-2.5-flash"
-    evaluator_technical_model: str = "google/gemini-2.5-flash"
+    # The language pass at "low" overrates weak fluency (golden set), so it runs at "medium".
+    evaluator_language_model: str = "openai/gpt-oss-120b"
+    evaluator_language_effort: Literal["low", "medium", "high"] = "medium"
+    evaluator_technical_model: str = "openai/gpt-oss-20b"
     # Session resilience (plan S7).
     reconnect_window_s: float = 300.0  # how long a dropped candidate may come back
     session_stale_s: float = 900.0  # an "active" session silent this long lost its agent
@@ -65,7 +68,10 @@ class Settings(BaseSettings):
     job_backoff_s: float = 30.0
     job_poll_s: float = 2.0
 
-    vad_min_silence_s: float = 0.35
+    stt_context_window_s: float = Field(default=20.0, ge=0.0, le=60.0)
+    # Only HTTP request audio is resampled; recording and word timebases stay intact.
+    stt_request_sample_rate: Literal[0, 16000, 24000, 48000] = 16000
+    vad_min_silence_s: float = 0.2
     endpointing_min_s: float = 0.5
     endpointing_max_s: float = 3.0
     preemptive_generation: bool = True
@@ -75,3 +81,19 @@ class Settings(BaseSettings):
         '{"scope": ["backend", "postgres", "system design"], '
         '"tech_level": "senior", "language_level": "B2", "duration_min": 15}'
     )
+
+    @field_validator("stt_request_sample_rate", mode="before")
+    @classmethod
+    def parse_stt_request_sample_rate(cls, value: Any) -> Any:
+        return int(value) if isinstance(value, str) else value
+
+    @property
+    def allowed_emails(self) -> frozenset[str]:
+        emails = (email.strip().casefold() for email in self.auth_allowed_emails.split(","))
+        return frozenset(email for email in emails if email)
+
+    @property
+    def groq_key(self) -> SecretStr:
+        if not self.groq_api_key.get_secret_value().strip():
+            raise ValueError("GROQ_API_KEY is required: every model call goes through Groq")
+        return self.groq_api_key

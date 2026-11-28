@@ -3,7 +3,7 @@ import { computed, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
-import { authRequest } from '@/api/auth'
+import { authRequest, isEmailNotAllowed } from '@/api/auth'
 import PasswordInput from '@/components/PasswordInput.vue'
 
 const route = useRoute()
@@ -47,6 +47,8 @@ async function submit(): Promise<void> {
     if (response.ok) {
       if (resetting.value) await router.replace({ name: 'login', query: { reset: '1' } })
       else sent.value = true
+    } else if (await isEmailNotAllowed(response)) {
+      error.value = t('auth.notAllowed')
     } else if (response.status === 404 && !resetting.value) {
       error.value = t('auth.emailNotRegistered')
     } else if (response.status === 400 && resetting.value) {
@@ -80,7 +82,7 @@ async function submit(): Promise<void> {
             <PasswordInput v-model="confirmation" :label="t('auth.repeatPassword')" minlength="12" autocomplete="new-password" />
           </template>
           <q-input v-else v-model="email" outlined type="email" :label="t('auth.email')" autocomplete="email" required />
-          <q-btn unelevated no-caps type="submit" class="app-action" :loading="busy" :label="t(resetting ? 'auth.savePassword' : 'auth.sendResetLink')" />
+          <q-btn unelevated no-caps type="submit" class="app-action app-mobile-wide" :loading="busy" :label="t(resetting ? 'auth.savePassword' : 'auth.sendResetLink')" />
         </q-form>
         <q-btn flat no-caps class="q-mt-md" :label="t('auth.backToSignIn')" :to="{ name: 'login' }" />
       </q-card-section>

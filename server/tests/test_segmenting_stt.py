@@ -8,12 +8,19 @@ import asyncio
 import wave
 from pathlib import Path
 
+import httpx2
 import pytest
 from livekit import rtc
 from livekit.agents import stt
 from livekit.plugins import silero
 
-from mockint.agent.plugins.stt import AudioTimeline, PendingSegments, SegmentingSTT, to_speech_data
+from mockint.agent.plugins.stt import (
+    AudioTimeline,
+    PendingSegments,
+    SegmentingSTT,
+    is_permanent,
+    to_speech_data,
+)
 from mockint.agent.segment import Segment
 from mockint.domain.transcript import Transcript, Word
 
@@ -25,9 +32,15 @@ FRAME_MS = 20
 
 
 class FakeBatchSTT:
-    def __init__(self, text: str = "I have been working with Postgres", fail: int = 0) -> None:
+    def __init__(
+        self,
+        text: str = "I have been working with Postgres",
+        fail: int = 0,
+        error: Exception | None = None,
+    ) -> None:
         self.text = text
         self.fail = fail  # number of calls that raise before succeeding
+        self.error = error or ConnectionError("STT is down")
         self.calls: list[bytes] = []
 
     async def transcribe(
@@ -35,7 +48,7 @@ class FakeBatchSTT:
     ) -> Transcript:
         self.calls.append(audio)
         if len(self.calls) <= self.fail:
-            raise ConnectionError("speaches is down")
+            raise self.error
         words = [Word(text="I", start_ms=500, end_ms=600)] if self.text else []
         return Transcript(text=self.text, language="en", words=words)
 
@@ -124,6 +137,37 @@ async def test_stt_failure_is_retried_once() -> None:
     assert len(segments) == 1
 
 
+def _http_error(status: int) -> httpx2.HTTPStatusError:
+    request = httpx2.Request("POST", "http://stt/v1/audio/transcriptions")
+    return httpx2.HTTPStatusError(
+        "error", request=request, response=httpx2.Response(status, request=request)
+    )
+
+
+async def test_spent_quota_is_not_retried() -> None:
+    errors: list[stt.STTError] = []
+    batch = FakeBatchSTT(fail=99, error=_http_error(429))
+    segments, _, _ = await _run(batch, errors=errors)
+    assert len(batch.calls) == 1
+    assert segments == []
+    assert len(errors) == 1
+
+
+async def test_server_error_is_retried() -> None:
+    batch = FakeBatchSTT(fail=1, error=_http_error(503))
+    segments, _, _ = await _run(batch)
+    assert len(batch.calls) == 2
+    assert len(segments) == 1
+
+
+def test_only_client_errors_are_permanent() -> None:
+    assert is_permanent(_http_error(429))
+    assert is_permanent(_http_error(401))
+    assert not is_permanent(_http_error(408))
+    assert not is_permanent(_http_error(503))
+    assert not is_permanent(ConnectionError())
+
+
 async def test_stt_failure_drops_segment_but_keeps_stream_alive() -> None:
     errors: list[stt.STTError] = []
     batch = FakeBatchSTT(fail=99)
@@ -170,3 +214,138 @@ def test_to_speech_data_shifts_words() -> None:
     assert data.start_time == pytest.approx(10.0)
     assert data.end_time == pytest.approx(10.7)
     assert [str(w) for w in data.words or []] == ["Uh", "hello"]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_slow_stt_does_not_hide_following_vad_segments(cancel: bool) -> None:
+    release = asyncio.Event()
+
+    class SlowBatch(FakeBatchSTT):
+        async def transcribe(
+            self, audio: bytes, *, language: str | None = None, verbatim: bool = True
+        ) -> Transcript:
+            await release.wait()
+            return await super().transcribe(audio, language=language, verbatim=verbatim)
+
+    batch = SlowBatch()
+    plugin = SegmentingSTT(batch=batch, vad=silero.VAD.load(), context_window_s=0)
+    stream = plugin.stream()
+    events: list[stt.SpeechEvent] = []
+
+    async def collect() -> None:
+        async for event in stream:
+            events.append(event)
+
+    collector = asyncio.create_task(collect())
+    try:
+        for audio in [*_frames(), *_frames()]:
+            stream.push_frame(audio)
+        stream.end_input()
+        async with asyncio.timeout(5):
+            while plugin.pending.count < 2:  # noqa: ASYNC110 - observe the public pending count
+                await asyncio.sleep(0.01)
+        # The second onset is delivered even while the first HTTP request is blocked.
+        assert sum(e.type == stt.SpeechEventType.START_OF_SPEECH for e in events) == 2
+        assert sum(e.type == stt.SpeechEventType.END_OF_SPEECH for e in events) == 2
+        if cancel:
+            await stream.aclose()
+        else:
+            release.set()
+        await collector
+        assert plugin.pending.count == 0
+        if not cancel:
+            assert len(batch.calls) == 2
+            assert sum(e.type == stt.SpeechEventType.FINAL_TRANSCRIPT for e in events) == 2
+    finally:
+        release.set()
+        await stream.aclose()
+        await asyncio.gather(collector, return_exceptions=True)
+
+
+async def test_contextual_stt_repairs_prefix_and_emits_only_new_fragment() -> None:
+    class ContextBatch(FakeBatchSTT):
+        async def transcribe(
+            self, audio: bytes, *, language: str | None = None, verbatim: bool = True
+        ) -> Transcript:
+            self.calls.append(audio)
+            if len(self.calls) == 1:
+                return Transcript(
+                    text="Uniki can",
+                    language="en",
+                    words=[
+                        Word(text="Uniki", start_ms=500, end_ms=900),
+                        Word(text="can", start_ms=1000, end_ms=1200),
+                    ],
+                )
+            return Transcript(
+                text="A unique key can include null",
+                language="en",
+                words=[
+                    Word(text="A", start_ms=400, end_ms=450),
+                    Word(text="unique", start_ms=500, end_ms=900),
+                    Word(text="key", start_ms=1000, end_ms=1200),
+                    Word(text="can", start_ms=1300, end_ms=1400),
+                    Word(text="include", start_ms=5500, end_ms=5900),
+                    Word(text="null", start_ms=6000, end_ms=6500),
+                ],
+            )
+
+    batch = ContextBatch()
+    segments: list[Segment] = []
+    plugin = SegmentingSTT(batch=batch, vad=silero.VAD.load(), on_segment=segments.append)
+    stream = plugin.stream()
+    for frame in [*_frames(), *_frames()]:
+        stream.push_frame(frame)
+    stream.end_input()
+    events = [event async for event in stream]
+    assert len(batch.calls) == 2
+    assert len(batch.calls[1]) > len(batch.calls[0])
+    finals = [
+        e.alternatives[0].text for e in events if e.type == stt.SpeechEventType.FINAL_TRANSCRIPT
+    ]
+    assert finals == ["Uniki can", "include null"]
+    corrected = plugin.commit_turn(None)
+    assert len(corrected) == 1
+    assert corrected[0].transcript.text == "A unique key can include null"
+    assert plugin.commit_turn(None) == []
+    assert plugin.pending.count == 0
+
+
+async def test_request_resampling_preserves_recorded_audio_and_word_timebase() -> None:
+    import io
+
+    segments: list[Segment] = []
+    batch = FakeBatchSTT()
+    plugin = SegmentingSTT(
+        batch=batch,
+        vad=silero.VAD.load(),
+        on_segment=segments.append,
+        request_sample_rate=16000,
+    )
+    stream = plugin.stream()
+    converter = rtc.AudioResampler(16000, 24000, num_channels=1)
+    for frame in _frames():
+        for converted in converter.push(frame):
+            stream.push_frame(converted)
+    for converted in converter.flush():
+        stream.push_frame(converted)
+    stream.end_input()
+    try:
+        events = [event async for event in stream]
+        assert len(batch.calls) == len(segments) == 1
+        segment = segments[0]
+        with wave.open(io.BytesIO(batch.calls[0])) as wav:
+            assert wav.getframerate() == 16000
+            assert wav.getnframes() / 16000 == pytest.approx(
+                len(segment.pcm) / (segment.sample_rate * 2),
+                abs=1 / 16000,
+            )
+        assert segment.sample_rate == 24000
+        assert segment.transcript.words[0].start_ms == 500
+        corrected = plugin.commit_turn(None)
+        assert corrected[0].pcm == segment.pcm
+        assert corrected[0].sample_rate == 24000
+        assert corrected[0].transcript.words[0].start_ms == 500
+        assert any(e.type == stt.SpeechEventType.FINAL_TRANSCRIPT for e in events)
+    finally:
+        await stream.aclose()

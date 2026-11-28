@@ -146,6 +146,23 @@ class SessionRecorder:
         if not self._closed:
             self._pending.append(segment)
 
+    def refine_user_turn(self, corrected: list[Segment], cutoff: float | None) -> None:
+        """Swap provisional fragment transcripts for contextual STT before recording."""
+        if self._closed or not corrected:
+            return
+        upper = float("inf") if cutoff is None else cutoff
+        starts = min(s.start_wall for s in corrected)
+        ends = max(s.speech_end_wall for s in corrected)
+        self._pending = [
+            s
+            for s in self._pending
+            if not (
+                starts < s.speech_end_wall
+                and s.speech_end_wall <= min(upper, ends) + self._join_slack_s
+            )
+        ]
+        self._pending.extend(corrected)
+
     def on_user_message(self, msg: UserMessage) -> None:
         if self._closed:
             return
@@ -199,7 +216,7 @@ class SessionRecorder:
                 )
             )
 
-    def on_user_request(self, kind: Literal["repeat", "simplify"]) -> None:
+    def on_user_request(self, kind: Literal["repeat"]) -> None:
         if not self._closed:
             self._emit(UserRequestEvent(**self._envelope(), payload=UserRequestPayload(kind=kind)))
 

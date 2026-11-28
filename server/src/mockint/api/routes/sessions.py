@@ -2,7 +2,7 @@ from statistics import mean
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import ValidationError
 
 from mockint.api.deps import ServicesDep, UserDep
@@ -132,6 +132,22 @@ async def get_session(session_id: UUID, services: ServicesDep, user_id: UserDep)
         return _summary(await services.session_service.get(user_id, session_id))
     except SessionNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found") from exc
+
+
+@router.delete(
+    "/{session_id}",
+    operation_id="deleteSession",
+    status_code=204,
+    responses={**_NOT_FOUND, 409: {"model": ApiError}},
+)
+async def delete_session(session_id: UUID, services: ServicesDep, user_id: UserDep) -> Response:
+    try:
+        deleted = await services.session_service.delete(user_id, session_id)
+    except SessionClosedError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not deleted:
+        raise HTTPException(404, "Session not found")
+    return Response(status_code=204)
 
 
 @router.post(

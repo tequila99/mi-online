@@ -55,9 +55,10 @@ def build_worker(settings: Settings, db: async_sessionmaker[AsyncSession]) -> Jo
         reports=reports,
         levels=PostgresLevelHistoryRepository(db),
         evaluator=Evaluator(
-            build_chat_llm(settings),
+            build_chat_llm(settings, reasoning_effort=settings.evaluator_language_effort),
             language_model=settings.evaluator_language_model,
             technical_model=settings.evaluator_technical_model,
+            technical_llm=build_chat_llm(settings),
         ),
     )
 

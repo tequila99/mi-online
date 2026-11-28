@@ -254,3 +254,39 @@ async def test_connection_changes_are_logged(recorder: SessionRecorder, tmp_path
     events = await JsonlSessionEventLog(tmp_path / "sessions").read(SESSION)
     states = [e.payload.state for e in events if isinstance(e, ConnectionEvent)]
     assert states == ["disconnected", "reconnected"]
+
+
+async def test_contextual_transcript_replaces_fragments_in_report_and_audio(
+    tmp_path: Path, recorder: SessionRecorder
+) -> None:
+    await recorder.start()
+    recorder.on_segment(_segment(T0 + 1, T0 + 2, "Uniki can"))
+    recorder.on_segment(_segment(T0 + 3, T0 + 4, "including annul"))
+    corrected = _segment(T0 + 1, T0 + 4, "A unique key can include null")
+    recorder.refine_user_turn([corrected], T0 + 4.05)
+    recorder.on_user_message(
+        UserMessage(text=corrected.transcript.text, stopped_speaking_at=T0 + 4.05)
+    )
+    await recorder.close("user")
+    turns = [e for e in await _events(tmp_path) if isinstance(e, UserTurnEvent)]
+    assert len(turns) == 1
+    assert turns[0].payload.text == corrected.transcript.text
+    assert turns[0].payload.words[0].text == "A"
+    assert turns[0].payload.audio_key is not None
+    blob = await LocalBlobStore(tmp_path / "blobs").get(turns[0].payload.audio_key)
+    with wave.open(io.BytesIO(blob)) as wav:
+        assert wav.getnframes() / wav.getframerate() == pytest.approx(corrected.duration_s)
+
+
+async def test_refining_old_turn_preserves_newer_pending_audio(
+    tmp_path: Path, recorder: SessionRecorder
+) -> None:
+    await recorder.start()
+    recorder.on_segment(_segment(T0 + 1, T0 + 2, "old wrong"))
+    recorder.on_segment(_segment(T0 + 4, T0 + 5, "new answer"))
+    recorder.refine_user_turn([_segment(T0 + 1, T0 + 2, "old corrected")], T0 + 2)
+    recorder.on_user_message(UserMessage(text="old corrected", stopped_speaking_at=T0 + 2))
+    recorder.on_user_message(UserMessage(text="new answer", stopped_speaking_at=T0 + 5))
+    await recorder.close("user")
+    turns = [e for e in await _events(tmp_path) if isinstance(e, UserTurnEvent)]
+    assert [e.payload.text for e in turns] == ["old corrected", "new answer"]
