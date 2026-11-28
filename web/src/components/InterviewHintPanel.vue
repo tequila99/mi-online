@@ -27,10 +27,10 @@ v-model="open" :position="$q.screen.lt.sm ? 'bottom' : 'standard'"
         <p v-else class="hint-text q-mb-none">{{ message }}</p>
       </q-card-section>
       <q-card-actions class="hint-actions app-bottom-actions app-stacked-actions">
+        <q-btn v-if="!answer && !pending" flat no-caps :label="t('common.retry')" @click="$emit('retry')" />
         <q-btn
 unelevated rounded no-caps size="lg" class="app-action full-width app-mobile-wide"
           :label="t('session.nextHint')" :disable="!nextReady" @click="$emit('next')" />
-        <q-btn v-if="!answer && !pending" flat no-caps :label="t('common.retry')" @click="$emit('retry')" />
       </q-card-actions>
     </q-card>
   </q-dialog>

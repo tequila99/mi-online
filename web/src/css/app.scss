@@ -203,6 +203,9 @@ body.body--dark .app-action {
 .app-form-stack > * {
   min-width: 0;
   margin: 0;
+}
+// Only text blocks (long emails, error messages): inherited by fields, it would split labels mid-word.
+.app-form-stack > :is(p, [role='alert'], [role='status']) {
   overflow-wrap: anywhere;
 }
 
@@ -215,15 +218,12 @@ body.body--dark .app-action {
   .q-card__actions.app-bottom-actions {
     padding-inline: 24px;
   }
+  // The primary action comes last in the DOM (desktop: rightmost); on mobile it goes on top.
   .q-card__actions.app-stacked-actions,
   .app-confirm-dialog .q-card__actions {
-    flex-direction: column;
+    flex-direction: column-reverse;
     flex-wrap: nowrap;
     gap: 8px;
-  }
-  // Quasar's dialog plugin renders Cancel before OK; keep the primary action on top.
-  .app-confirm-dialog .q-card__actions {
-    flex-direction: column-reverse;
   }
   .q-card__actions.app-stacked-actions > .q-btn,
   .app-confirm-dialog .q-card__actions > .q-btn {

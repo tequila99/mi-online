@@ -79,8 +79,8 @@ async function upload(): Promise<void> {
           <p v-if="error" class="text-negative q-mb-none" role="alert">{{ error }}</p>
         </q-card-section>
         <q-card-actions align="right" class="app-bottom-actions app-stacked-actions">
-          <q-btn unelevated no-caps class="app-action app-mobile-wide" type="submit" :label="t('common.upload')" :disable="!file" :loading="busy" />
           <q-btn flat no-caps :label="t('common.cancel')" :disable="busy" @click="open = false" />
+          <q-btn unelevated no-caps class="app-action app-mobile-wide" type="submit" :label="t('common.upload')" :disable="!file" :loading="busy" />
         </q-card-actions>
       </q-form>
     </q-card>
