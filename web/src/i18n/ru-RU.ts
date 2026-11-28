@@ -152,6 +152,7 @@ export default {
     pronunciation: "Произношение",
   },
   session: {
+    volume: "Громкость интервьюера",
     closed: "Это интервью уже завершено",
     accessFailed: "Не удалось получить доступ к интервью",
     connectionFailed: "Не удалось подключиться",

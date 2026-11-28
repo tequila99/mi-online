@@ -5,9 +5,10 @@ import {
   Room,
   RoomEvent,
   Track,
+  RemoteAudioTrack,
   type RemoteParticipant,
 } from 'livekit-client'
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { i18n } from '@/i18n'
 import { speechBands } from '@/features/session/audioMeter'
@@ -90,7 +91,18 @@ export function useLiveSession(sessionId: () => string) {
   const elapsedS = ref(0)
   const endedByTimer = ref(false)
   const room = shallowRef<Room | null>(null)
-  const audioElements: HTMLMediaElement[] = []
+  const volumeKey = 'mockint.interviewerVolume'
+  const volume = ref(100)
+  try {
+    const saved = localStorage.getItem(volumeKey)
+    if (saved && /^\d{1,3}$/.test(saved) && Number(saved) <= 100) volume.value = Number(saved)
+  } catch { /* Storage is optional. */ }
+  const agentTracks = new Set<RemoteAudioTrack>()
+  watch(volume, (value) => {
+    for (const track of agentTracks) track.setVolume(value / 100)
+    try { localStorage.setItem(volumeKey, String(value)) } catch { /* Storage is optional. */ }
+  })
+  const audioElements = new Map<Track, HTMLMediaElement>()
   let startedAt: number | null = null
 
   const { registerInterval, removeInterval } = useInterval()
@@ -107,12 +119,23 @@ export function useLiveSession(sessionId: () => string) {
     r.on(RoomEvent.TrackSubscribed, (track, _, participant) => {
       if (track.kind === Track.Kind.Audio) {
         if (participant.kind === ParticipantKind.AGENT) attachMeter('agent', track.mediaStreamTrack)
+        if (track instanceof RemoteAudioTrack && participant.kind === ParticipantKind.AGENT) {
+          agentTracks.add(track)
+          track.setVolume(volume.value / 100)
+        }
         const el = track.attach()
         document.body.appendChild(el)
-        audioElements.push(el)
+        audioElements.set(track, el)
       }
     })
     r.on(RoomEvent.TrackUnsubscribed, (track, _, participant) => {
+      if (track instanceof RemoteAudioTrack) agentTracks.delete(track)
+      const el = audioElements.get(track)
+      if (el) {
+        track.detach(el)
+        el.remove()
+        audioElements.delete(track)
+      }
       if (track.kind === Track.Kind.Audio && participant.kind === ParticipantKind.AGENT) clearMeter('agent')
     })
     r.on(RoomEvent.LocalTrackPublished, (publication) => {
@@ -201,7 +224,7 @@ export function useLiveSession(sessionId: () => string) {
     try {
       await disconnectRoom(true)
       if (!meterFrame) meterFrame = requestAnimationFrame(readMeters)
-      const next = new Room({ adaptiveStream: true, dynacast: true })
+      const next = new Room({ adaptiveStream: true, dynacast: true, webAudioMix: meterContext ? { audioContext: meterContext } : false })
       bind(next)
       room.value = next
       await next.connect(data.url, data.token)
@@ -277,9 +300,12 @@ export function useLiveSession(sessionId: () => string) {
     const current = room.value
     room.value = null
     liveHint.value = undefined
-    for (const el of audioElements.splice(0)) {
+    agentTracks.clear()
+    for (const [track, el] of audioElements) {
+      track.detach(el)
       el.remove()
     }
+    audioElements.clear()
     if (current && current.state !== ConnectionState.Disconnected) {
       await current.disconnect()
     }
@@ -291,6 +317,7 @@ export function useLiveSession(sessionId: () => string) {
   })
 
   return {
+    volume,
     phase,
     error,
     agentSpeaking,

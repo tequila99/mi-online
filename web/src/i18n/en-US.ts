@@ -150,6 +150,7 @@ export default {
     pronunciation: "Pronunciation",
   },
   session: {
+    volume: "Interviewer volume",
     closed: "This interview has already ended",
     accessFailed: "Could not access the interview",
     connectionFailed: "Could not connect",

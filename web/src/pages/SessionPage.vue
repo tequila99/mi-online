@@ -8,6 +8,8 @@ import {
   mdiMicrophoneOff,
   mdiPhoneHangup,
   mdiReplay,
+  mdiVolumeHigh,
+  mdiVolumeOff,
 } from '@mdi/js'
 import { useInterval, useQuasar } from 'quasar'
 import { computed, onMounted, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue'
@@ -27,6 +29,7 @@ const props = defineProps<{ id: string }>()
 const $q = useQuasar()
 const router = useRouter()
 
+const volumeExpanded = ref(false)
 const live = useLiveSession(() => props.id)
 const session = ref<SessionSummary | null>(null)
 const subtitles = ref(true)
@@ -223,6 +226,22 @@ function goToReport(): void {
           </div>
         </div>
 
+        <div v-if="inCall" class="volume-control">
+          <q-btn
+            v-if="$q.screen.lt.sm" flat round dense
+            :icon="live.volume.value ? mdiVolumeHigh : mdiVolumeOff"
+            :aria-label="t('session.volume')" :aria-expanded="volumeExpanded"
+            @click="volumeExpanded = !volumeExpanded"
+          />
+          <div v-if="!$q.screen.lt.sm || volumeExpanded" class="volume-scale">
+            <q-icon :name="mdiVolumeHigh" aria-hidden="true" />
+            <input
+              v-model.number="live.volume.value" type="range" min="0" max="100"
+              :aria-label="t('session.volume')" :aria-valuetext="live.volume.value + '%'" />
+            <q-icon :name="mdiVolumeOff" aria-hidden="true" />
+          </div>
+        </div>
+
         <div
           v-if="subtitles && inCall"
           ref="captionsBox"
@@ -348,6 +367,28 @@ function goToReport(): void {
   padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 
+.volume-control {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+.volume-scale {
+  background: var(--q-dark);
+  border-radius: 12px;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.volume-control input {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  height: clamp(50px, 14dvh, 110px);
+  width: 24px;
+  accent-color: #f5be65;
+}
+.session-page:has(.volume-control) .captions { padding-right: 24px; }
 .captions {
   font-size: clamp(18px, 4.5vw, 22px);
   line-height: 1.5;
