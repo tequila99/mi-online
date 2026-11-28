@@ -62,6 +62,7 @@ export default {
     start: "Начать",
   },
   resumes: {
+    back: "К списку резюме",
     search: "Поиск резюме",
     searchPlaceholder: "Название или имя файла",
     noMatches: "Резюме по этому запросу не найдены.",
@@ -121,6 +122,10 @@ export default {
     generationFailed: "Отчёт не удалось построить",
     generationHint: "Так бывает, если в интервью не было ответов или оценка не получилась. Можно попробовать ещё раз.",
     rerun: "Оценить заново",
+    debug: "Отладка",
+    downloadMetrics: "Скачать метрики",
+    downloadWithTranscript: "Скачать с текстом реплик",
+    downloadFailed: "Не удалось скачать диагностику",
     languageResult: "Уровень языка по итогам интервью",
     incomplete: "Неполное интервью",
     previousLevel: "Раньше был {level}",

@@ -339,3 +339,11 @@ class PostgresAuth:
         if active is None:
             raise AuthRejected
         return user
+
+    async def confirmed_email(self, user: UUID) -> str | None:
+        async with self._db() as db:
+            return await db.scalar(
+                select(AuthAccountRow.email).where(
+                    AuthAccountRow.user_id == user, AuthAccountRow.verification_id.is_(None)
+                )
+            )

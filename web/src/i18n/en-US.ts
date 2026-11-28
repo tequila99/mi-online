@@ -60,6 +60,7 @@ export default {
     start: "Start",
   },
   resumes: {
+    back: "Back to CV list",
     search: "Search CVs",
     searchPlaceholder: "Title or filename",
     noMatches: "No CVs match your search.",
@@ -119,6 +120,10 @@ export default {
     generationFailed: "Could not generate the report",
     generationHint: "This can happen if there were no answers or the evaluation failed. You can try again.",
     rerun: "Run evaluation again",
+    debug: "Debug",
+    downloadMetrics: "Download metrics",
+    downloadWithTranscript: "Download with transcript",
+    downloadFailed: "Could not download diagnostics",
     languageResult: "Assessed language level",
     incomplete: "Incomplete interview",
     previousLevel: "Previous level: {level}",

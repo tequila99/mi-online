@@ -143,6 +143,15 @@ class PostgresSessionRepository:
             row = await _owned(db, t.SessionRow, user_id, session_id)
             return _session(row) if row else None
 
+    async def get_any(self, session_id: UUID) -> SessionRecord | None:
+        async with self._factory() as db:
+            row = await db.scalar(
+                select(t.SessionRow).where(
+                    t.SessionRow.id == session_id, t.SessionRow.deleted_at.is_(None)
+                )
+            )
+            return _session(row) if row else None
+
     async def delete(self, user_id: UUID, session_id: UUID) -> bool:
         async with self._factory.begin() as db:
             row = await _owned(db, t.SessionRow, user_id, session_id, for_update=True)

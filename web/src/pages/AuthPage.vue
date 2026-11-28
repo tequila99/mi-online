@@ -63,7 +63,7 @@ async function submit(): Promise<void> {
       toggleMode()
       notice.value = t('auth.checkEmail')
     } else if (response.ok) {
-      auth.authenticated = true
+      await auth.signedIn()
       await router.replace({ name: 'interviews' })
     } else if (response.status === 401) {
       error.value = t('auth.invalidCredentials')

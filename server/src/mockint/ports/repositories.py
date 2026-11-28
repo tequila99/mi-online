@@ -56,6 +56,10 @@ class SessionRepository(Protocol):
 
     async def get(self, user_id: UUID, session_id: UUID) -> SessionRecord | None: ...
 
+    async def get_any(self, session_id: UUID) -> SessionRecord | None:
+        """A live session of any user. For administrative reads only."""
+        ...
+
     async def delete(self, user_id: UUID, session_id: UUID) -> bool:
         """Deactivate an owned session; raise ValueError if it is active."""
         ...

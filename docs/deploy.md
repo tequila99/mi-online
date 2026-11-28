@@ -103,6 +103,7 @@ nano /opt/mockint/.env
 | `IMAGE_PREFIX` | `ghcr.io/<owner в нижнем регистре>` |
 | `POSTGRES_PASSWORD`, `LIVEKIT_API_SECRET`, `AUTH_JWT_SECRET` | Каждый — `openssl rand -hex 32` |
 | `AUTH_ALLOWED_EMAILS` | Адреса через запятую. Пустое значение закрывает вход |
+| `ADMIN_EMAILS` | Адреса администраторов через запятую (подтверждённые аккаунты): им доступна выгрузка диагностики любого интервью. Пустое значение отключает её. Применяется после перезапуска API |
 | `GROQ_API_KEY`, `NOTISEND_API_KEY`, `FROM_EMAIL` | Ключи провайдеров |
 
 `IMAGE_TAG` обновляет `deploy.sh`, вручную его менять не нужно.

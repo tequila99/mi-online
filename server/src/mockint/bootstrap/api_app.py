@@ -93,6 +93,7 @@ def build_services(settings: Settings) -> Services:
         api_key=settings.api_key.get_secret_value(),
         allow_unauthenticated=settings.allow_unauthenticated,
         auth=auth,
+        admin_emails=settings.admin_email_set,
         synthesize_wording=GroqWordingSynthesizer(
             groq_client(settings, timeout=45.0),
             model=settings.tts_model,

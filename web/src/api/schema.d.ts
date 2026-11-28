@@ -446,6 +446,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Diagnostics
+         * @description Administrator-only export of any interview as a downloadable JSON file.
+         */
+        get: operations["getSessionDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}/events": {
         parameters: {
             query?: never;
@@ -586,6 +606,11 @@ export interface components {
         };
         /** AuthIdentity */
         AuthIdentity: {
+            /**
+             * Diagnostics
+             * @default false
+             */
+            diagnostics: boolean;
             /**
              * User Id
              * Format: uuid
@@ -753,6 +778,48 @@ export interface components {
             config: components["schemas"]["SessionConfig"];
             /** Cv Id */
             cv_id?: string | null;
+        };
+        /** DiagnosticEvent */
+        DiagnosticEvent: {
+            /** Connection State */
+            connection_state?: string | null;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Component */
+            error_component?: string | null;
+            /** From Stage */
+            from_stage?: string | null;
+            /** Interrupted */
+            interrupted?: boolean | null;
+            latency?: components["schemas"]["Latency"] | null;
+            /** Offset Ms */
+            offset_ms: number;
+            /** Request Kind */
+            request_kind?: string | null;
+            /** Seq */
+            seq: number;
+            /** Stage Reason */
+            stage_reason?: string | null;
+            /** To Stage */
+            to_stage?: string | null;
+            /** Turn Seq */
+            turn_seq?: number | null;
+            /** Type */
+            type: string;
+        };
+        /** DiagnosticTurn */
+        DiagnosticTurn: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "agent";
+            /** Seq */
+            seq: number;
+            /** Text */
+            text: string;
         };
         /** ErrorEvent */
         ErrorEvent: {
@@ -924,6 +991,22 @@ export interface components {
             /** @description Not assessed in MVP */
             pronunciation?: components["schemas"]["AxisScore"] | null;
             vocabulary: components["schemas"]["AxisScore"];
+        };
+        /**
+         * Latency
+         * @description Milliseconds as recorded; ``None`` where the measurement is missing.
+         */
+        Latency: {
+            /** End Of Turn Ms */
+            end_of_turn_ms?: number | null;
+            /** Llm Ttft Ms */
+            llm_ttft_ms?: number | null;
+            /** Stt Ms */
+            stt_ms?: number | null;
+            /** Total Ms */
+            total_ms?: number | null;
+            /** Tts Ttfb Ms */
+            tts_ttfb_ms?: number | null;
         };
         /** LiveKitToken */
         LiveKitToken: {
@@ -1215,6 +1298,39 @@ export interface components {
              * Format: uuid
              */
             user_id: string;
+        };
+        /** SessionDiagnostics */
+        SessionDiagnostics: {
+            /** End Reason */
+            end_reason: string | null;
+            /** Events */
+            events: components["schemas"]["DiagnosticEvent"][];
+            /**
+             * Exported At
+             * Format: date-time
+             */
+            exported_at: string;
+            /**
+             * Log Status
+             * @enum {string}
+             */
+            log_status: "complete" | "incomplete" | "empty" | "unreadable";
+            /** Report Status */
+            report_status: string | null;
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /** Status */
+            status: string;
+            /** Transcript */
+            transcript?: components["schemas"]["DiagnosticTurn"][] | null;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
         };
         /** SessionEndedEvent */
         SessionEndedEvent: {
@@ -2680,6 +2796,57 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSessionDiagnostics: {
+        parameters: {
+            query?: {
+                include_transcript?: boolean;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDiagnostics"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

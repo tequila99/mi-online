@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiCheck, mdiClose, mdiDownload, mdiPencilOutline, mdiPlus } from '@mdi/js'
+import { mdiArrowLeft, mdiCheck, mdiClose, mdiDownload, mdiPencilOutline, mdiPlus } from '@mdi/js'
 import { exportFile, useQuasar } from 'quasar'
 import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -179,31 +179,41 @@ async function download(): Promise<void> {
     <q-spinner v-if="loading" :aria-label="t('resumes.loading')" />
     <q-banner v-else-if="error" class="bg-negative text-white" rounded>{{ error }}</q-banner>
     <template v-else-if="cv">
-      <q-form v-if="editingTitle" class="q-mb-md" @submit="saveTitle">
-        <div class="cv-title-row">
-          <q-input
-            v-model="titleDraft"
-            class="cv-title-input"
-            type="textarea" autogrow dense autofocus maxlength="255"
-            :aria-label="t('resumes.title')"
-            :disable="savingTitle"
-            @keydown.enter="submitTitleOnEnter"
-            @keydown.esc.prevent="cancelTitle"
-          />
-          <q-btn flat round dense :icon="mdiCheck" type="submit" :aria-label="t('resumes.saveTitle')" :loading="savingTitle">
-            <q-tooltip>{{ t('resumes.saveTitle') }}</q-tooltip>
-          </q-btn>
-          <q-btn flat round dense :icon="mdiClose" :aria-label="t('resumes.cancelEdit')" :disable="savingTitle" @click="cancelTitle">
-            <q-tooltip>{{ t('resumes.cancelEdit') }}</q-tooltip>
-          </q-btn>
-        </div>
-        <p v-if="titleError" class="text-negative q-mt-sm q-mb-none" role="alert">{{ titleError }}</p>
-      </q-form>
-      <div v-else class="cv-title-row cv-title-row--display q-mb-md">
-        <h2 class="text-h6 q-my-none cv-title">{{ cv.title }}</h2>
-        <q-btn flat round dense :icon="mdiPencilOutline" :aria-label="t('resumes.editTitle')" @click="editTitle">
-          <q-tooltip>{{ t('resumes.editTitle') }}</q-tooltip>
+      <div class="cv-header q-mb-md">
+        <q-btn
+          flat round dense :icon="mdiArrowLeft" :to="{ name: 'resumes' }"
+          :aria-label="t('resumes.back')"
+        >
+          <q-tooltip>{{ t('resumes.back') }}</q-tooltip>
         </q-btn>
+        <div>
+          <q-form v-if="editingTitle" @submit="saveTitle">
+            <div class="cv-title-row">
+              <q-input
+                v-model="titleDraft"
+                class="cv-title-input"
+                type="textarea" autogrow dense autofocus maxlength="255"
+                :aria-label="t('resumes.title')"
+                :disable="savingTitle"
+                @keydown.enter="submitTitleOnEnter"
+                @keydown.esc.prevent="cancelTitle"
+              />
+              <q-btn flat round dense :icon="mdiCheck" type="submit" :aria-label="t('resumes.saveTitle')" :loading="savingTitle">
+                <q-tooltip>{{ t('resumes.saveTitle') }}</q-tooltip>
+              </q-btn>
+              <q-btn flat round dense :icon="mdiClose" :aria-label="t('resumes.cancelEdit')" :disable="savingTitle" @click="cancelTitle">
+                <q-tooltip>{{ t('resumes.cancelEdit') }}</q-tooltip>
+              </q-btn>
+            </div>
+            <p v-if="titleError" class="text-negative q-mt-sm q-mb-none" role="alert">{{ titleError }}</p>
+          </q-form>
+          <div v-else class="cv-title-row cv-title-row--display">
+            <h2 class="text-h6 q-my-none cv-title">{{ cv.title }}</h2>
+            <q-btn flat round dense :icon="mdiPencilOutline" :aria-label="t('resumes.editTitle')" @click="editTitle">
+              <q-tooltip>{{ t('resumes.editTitle') }}</q-tooltip>
+            </q-btn>
+          </div>
+        </div>
       </div>
 
       <q-card flat bordered class="q-mb-md">
@@ -258,6 +268,13 @@ async function download(): Promise<void> {
 </template>
 
 <style scoped>
+.cv-header {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
 .cv-title-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 34px 34px;

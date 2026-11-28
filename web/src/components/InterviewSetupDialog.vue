@@ -44,6 +44,18 @@ const techLevel = ref<TechLevel>(saved?.tech_level ?? 'middle')
 const languageLevel = ref<LanguageLevel>(saved?.language_level ?? 'B1')
 const duration = ref<Duration>(saved?.duration_min ?? 15)
 
+const techLevels: TechLevel[] = ['junior', 'middle', 'senior', 'lead']
+const techLevelLabels = ['Junior', 'Middle', 'Senior', 'Lead']
+const languageLevels: LanguageLevel[] = ['A2', 'B1', 'B2', 'C1', 'C2']
+const techLevelIndex = computed({
+  get: () => techLevels.indexOf(techLevel.value),
+  set: (index: number) => { techLevel.value = techLevels[index]! },
+})
+const languageLevelIndex = computed({
+  get: () => languageLevels.indexOf(languageLevel.value),
+  set: (index: number) => { languageLevel.value = languageLevels[index]! },
+})
+
 const $q = useQuasar()
 const router = useRouter()
 const route = useRoute()
@@ -162,30 +174,25 @@ async function start(): Promise<void> {
 
         <div>
           <div class="text-caption text-grey-7 q-mb-xs">{{ t('interviews.seniority') }}</div>
-          <q-btn-toggle
-            v-model="techLevel"
-            spread
-            no-caps
-            unelevated
-            toggle-color="primary"
-            :options="[
-              { label: 'Junior', value: 'junior' },
-              { label: 'Middle', value: 'middle' },
-              { label: 'Senior', value: 'senior' },
-              { label: 'Lead', value: 'lead' },
-            ]"
+          <q-slider
+            v-model="techLevelIndex"
+            :min="0" :max="3" :step="1"
+            dense snap markers :marker-labels="techLevelLabels"
+            color="primary"
+            :aria-label="t('interviews.seniority')"
+            :aria-valuetext="techLevelLabels[techLevelIndex]"
           />
         </div>
 
         <div>
           <div class="text-caption text-grey-7 q-mb-xs">{{ t('interviews.englishLevel') }}</div>
-          <q-btn-toggle
-            v-model="languageLevel"
-            spread
-            no-caps
-            unelevated
-            toggle-color="primary"
-            :options="['A2', 'B1', 'B2', 'C1', 'C2'].map((v) => ({ label: v, value: v }))"
+          <q-slider
+            v-model="languageLevelIndex"
+            :min="0" :max="4" :step="1"
+            dense snap markers :marker-labels="languageLevels"
+            color="primary"
+            :aria-label="t('interviews.englishLevel')"
+            :aria-valuetext="languageLevel"
           />
         </div>
 
@@ -194,31 +201,29 @@ async function start(): Promise<void> {
           <q-slider
             v-model="duration"
             :min="5" :max="45" :step="5"
-            markers marker-labels
+            dense markers marker-labels
             color="primary"
             :aria-label="t('interviews.duration')"
             :aria-valuetext="t('interviews.minutes', { count: duration })"
           />
         </div>
       </q-card-section>
-      <q-card-section class="q-pt-none">
-        <div class="text-subtitle1 q-mb-sm">CV <span class="text-grey-6">{{ t('common.optional') }}</span></div>
+      <q-card-section class="cv-hints-row q-pt-none">
         <q-select
           v-model="selectedCv"
-          outlined clearable emit-value map-options
+          class="cv-select"
+          outlined dense clearable emit-value map-options
           :options="resumes"
           option-label="title"
           option-value="cv_id"
           :loading="loadingResumes"
-          :label="t('resumes.choose')"
+          :label="`${t('resumes.choose')} ${t('common.optional')}`"
         >
           <template #prepend><q-icon :name="mdiFileDocumentOutline" /></template>
           <template #no-option>
             <q-item><q-item-section>{{ t('resumes.addViaMenu') }}</q-item-section></q-item>
           </template>
         </q-select>
-      </q-card-section>
-      <q-card-section class="q-pt-none">
         <q-toggle v-model="hintsEnabled" :label="t('interviews.enableHints')" />
       </q-card-section>
       <q-card-actions class="q-pa-md q-pt-none app-bottom-actions">
@@ -235,6 +240,16 @@ async function start(): Promise<void> {
 <style scoped>
 .interview-dialog {
   width: min(100%, 540px);
+}
+.cv-hints-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cv-select {
+  flex: 1 1 180px;
+  min-width: 0;
 }
 .q-dialog__inner--bottom .interview-dialog {
   width: 100%;

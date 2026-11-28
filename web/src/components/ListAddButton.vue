@@ -6,7 +6,7 @@ defineEmits<{ click: [] }>()
 </script>
 
 <template>
-  <q-page-sticky position="bottom-right" :offset="[20, 16]" class="list-add-button">
+  <q-page-sticky position="bottom-right" :offset="[0, 16]" class="list-add-button">
     <q-btn
       unelevated round :icon="mdiPlus" class="app-fab app-action"
       :aria-label="label" @click="$emit('click')"
@@ -20,6 +20,9 @@ defineEmits<{ click: [] }>()
 .list-add-button {
   /* Stay above list cards; QPageSticky accounts for the layout footer height. */
   z-index: 10;
-  right: env(safe-area-inset-right, 0px);
+  right: calc(
+    max(0px, (100% - var(--app-page-max-width)) / 2)
+    + max(var(--app-page-padding), env(safe-area-inset-right, 0px))
+  );
 }
 </style>

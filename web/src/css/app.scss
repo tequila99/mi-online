@@ -23,6 +23,8 @@ h6,
 
 body {
   --app-header-height: 61px;
+  --app-page-max-width: 780px;
+  --app-page-padding: clamp(16px, 4vw, 32px);
   --app-bg: #f2f6f4;
   --app-surface: #fff;
   --app-border: #d4e1da;
@@ -82,9 +84,9 @@ body.body--dark {
 
 .app-page {
   width: 100%;
-  max-width: 780px;
+  max-width: var(--app-page-max-width);
   margin: 0 auto;
-  padding: clamp(16px, 4vw, 32px);
+  padding: var(--app-page-padding);
 }
 
 .app-page > .text-h6 {

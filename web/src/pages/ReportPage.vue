@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiArrowDown, mdiArrowLeft, mdiArrowUp, mdiEqual, mdiRefresh } from '@mdi/js'
+import { mdiArrowDown, mdiArrowLeft, mdiArrowUp, mdiCog, mdiEqual, mdiRefresh } from '@mdi/js'
 import { useInterval, useQuasar } from 'quasar'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -11,10 +11,13 @@ import ScoreBar from '@/components/ScoreBar.vue'
 import { useWordingPlayback } from '@/features/report/useWordingPlayback'
 import { categoryLabel } from '@/features/report/highlight'
 import { formatDateTime, reportStatusLabel } from '@/shared/format'
+import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
 
 const props = defineProps<{ id: string }>()
+const auth = useAuthStore()
+const downloading = ref(false)
 const $q = useQuasar()
 const { registerInterval, removeInterval } = useInterval()
 
@@ -71,6 +74,30 @@ async function refresh(): Promise<void> {
   }
 }
 
+async function downloadDiagnostics(includeTranscript: boolean): Promise<void> {
+  downloading.value = true
+  try {
+    const { data, error: err } = await api.GET('/api/sessions/{session_id}/diagnostics', {
+      params: { path: { session_id: props.id }, query: { include_transcript: includeTranscript } },
+      parseAs: 'blob',
+    })
+    if (!data) {
+      $q.notify({ type: 'negative', message: describeError(err, t('reports.downloadFailed')) })
+      return
+    }
+    const url = URL.createObjectURL(data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `diagnostics-${props.id}${includeTranscript ? '-transcript' : ''}.json`
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch {
+    $q.notify({ type: 'negative', message: t('reports.downloadFailed') })
+  } finally {
+    downloading.value = false
+  }
+}
+
 async function rerun(): Promise<void> {
   const { error: err } = await api.POST('/api/reports/{session_id}/evaluate', {
     params: { path: { session_id: props.id } },
@@ -111,7 +138,29 @@ const changeColor = computed(() =>
 
 <template>
   <q-page class="app-page">
-    <q-btn flat no-caps :icon="mdiArrowLeft" :label="t('reports.back')" :to="{ name: 'interviews' }" class="app-back q-mb-sm" />
+    <div class="row items-center justify-between q-mb-sm">
+      <q-btn flat no-caps :icon="mdiArrowLeft" :label="t('reports.back')" :to="{ name: 'interviews' }" class="app-back" />
+      <q-btn
+        v-if="auth.diagnostics"
+        flat
+        round
+        :icon="mdiCog"
+        :aria-label="t('reports.debug')"
+        :loading="downloading"
+      >
+        <q-tooltip>{{ t('reports.debug') }}</q-tooltip>
+        <q-menu anchor="bottom right" self="top right">
+          <q-list style="min-width: 220px">
+            <q-item v-close-popup clickable @click="downloadDiagnostics(false)">
+              <q-item-section>{{ t('reports.downloadMetrics') }}</q-item-section>
+            </q-item>
+            <q-item v-close-popup clickable @click="downloadDiagnostics(true)">
+              <q-item-section>{{ t('reports.downloadWithTranscript') }}</q-item-section>
+            </q-item>
+          </q-list>
+        </q-menu>
+      </q-btn>
+    </div>
 
     <div v-if="loading" class="flex flex-center q-pa-xl"><q-spinner size="32px" /></div>
 

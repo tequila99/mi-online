@@ -9,6 +9,7 @@ export default defineBoot(({ app, router }) => {
   const auth = useAuthStore()
   setupApiClient(() => {
     auth.authenticated = false
+    auth.diagnostics = false
     void router.replace({ name: 'login' })
   })
   router.beforeEach(async (to) => {

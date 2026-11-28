@@ -47,6 +47,7 @@ class Services:
     api_key: str = ""
     allow_unauthenticated: bool = False
     auth: AuthService | None = None
+    admin_emails: frozenset[str] = frozenset()
     synthesize_wording: Callable[[str, InterviewerVoice | None], Awaitable[bytes]] | None = None
 
 
@@ -85,3 +86,28 @@ async def require_owner(
 
 
 UserDep = Annotated[UUID, Depends(require_owner)]
+
+
+async def is_admin(request: Request, services: Services) -> UUID | None:
+    """The user id of a confirmed cookie session whose email is in ADMIN_EMAILS.
+
+    The shared API key and local open mode never grant it: there is no identity behind them.
+    """
+    if services.auth is None or not services.admin_emails:
+        return None
+    try:
+        user = await services.auth.authenticate(request.cookies.get(ACCESS_COOKIE, ""))
+    except AuthRejected:
+        return None
+    email = await services.auth.confirmed_email(user)
+    return user if email is not None and email.casefold() in services.admin_emails else None
+
+
+async def require_admin(request: Request, services: ServicesDep) -> UUID:
+    admin = await is_admin(request, services)
+    if admin is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator access required")
+    return admin
+
+
+AdminDep = Annotated[UUID, Depends(require_admin)]

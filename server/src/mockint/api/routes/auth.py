@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 
-from mockint.api.deps import ACCESS_COOKIE, ServicesDep
+from mockint.api.deps import ACCESS_COOKIE, ServicesDep, is_admin
 from mockint.ports.auth import (
     ACCESS_TTL,
     REFRESH_TTL,
@@ -46,6 +46,7 @@ class NewPassword(ConfirmationInput):
 
 class AuthIdentity(BaseModel):
     user_id: UUID
+    diagnostics: bool = False
 
 
 def configured_auth(request: Request, services: ServicesDep) -> AuthService:
@@ -142,13 +143,15 @@ async def login(payload: LoginInput, auth: AuthDep) -> Response:
 
 
 @router.get("/session")
-async def session(request: Request, response: Response, auth: AuthDep) -> AuthIdentity:
+async def session(
+    request: Request, response: Response, auth: AuthDep, services: ServicesDep
+) -> AuthIdentity:
     response.headers["Cache-Control"] = "no-store"
     try:
         user = await auth.authenticate(request.cookies.get(ACCESS_COOKIE, ""))
     except AuthRejected as exc:
         raise HTTPException(401, "Authentication required") from exc
-    return AuthIdentity(user_id=user)
+    return AuthIdentity(user_id=user, diagnostics=await is_admin(request, services) is not None)
 
 
 @router.post("/refresh", status_code=204)

@@ -3,9 +3,10 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from mockint.api.deps import ServicesDep, UserDep
+from mockint.api.deps import AdminDep, ServicesDep, UserDep
 from mockint.api.schemas import (
     ApiError,
     CreateSessionRequest,
@@ -16,6 +17,7 @@ from mockint.api.schemas import (
     SessionCreated,
     SessionSummary,
 )
+from mockint.application.diagnostics import SessionDiagnostics, build_diagnostics
 from mockint.application.interview_assistant import (
     HintDisabledError,
     HintNotReadyError,
@@ -26,7 +28,7 @@ from mockint.application.sessions import (
     SessionClosedError,
     SessionNotFoundError,
 )
-from mockint.domain.events import SessionEvent, UnknownEvent
+from mockint.domain.events import SessionEvent, StoredEvent, UnknownEvent
 from mockint.domain.records import InterviewHistoryRecord, SessionRecord
 from mockint.domain.report import LanguageAssessment, TopicScore
 from mockint.domain.session import SessionConfig
@@ -201,3 +203,40 @@ async def list_session_events(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found") from exc
     # Unknown event types stay in the log for newer readers but are not part of the contract.
     return [e for e in events if not isinstance(e, UnknownEvent)]
+
+
+@router.get(
+    "/{session_id}/diagnostics",
+    operation_id="getSessionDiagnostics",
+    response_model=SessionDiagnostics,
+    responses={**_NOT_FOUND, 403: {"model": ApiError}},
+)
+async def get_session_diagnostics(
+    session_id: UUID,
+    services: ServicesDep,
+    _admin: AdminDep,
+    include_transcript: bool = False,
+) -> Response:
+    """Administrator-only export of any interview as a downloadable JSON file."""
+    session = await services.sessions.get_any(session_id)
+    if session is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found")
+    try:
+        events: list[StoredEvent] | None = await services.events.read(session_id)
+    except (OSError, ValueError):
+        events = None
+    report = await services.reports.get(session.user_id, session_id)
+    document = build_diagnostics(
+        session,
+        events,
+        report.status if report else None,
+        include_transcript=include_transcript,
+    )
+    suffix = "-transcript" if include_transcript else ""
+    return JSONResponse(
+        document.model_dump(mode="json"),
+        headers={
+            "Content-Disposition": f'attachment; filename="diagnostics-{session_id}{suffix}.json"',
+            "Cache-Control": "no-store",
+        },
+    )

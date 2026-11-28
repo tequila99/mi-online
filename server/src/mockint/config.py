@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     from_email: str = ""
     # Comma-separated emails allowed to register and sign in; empty closes the sign-in.
     auth_allowed_emails: str = ""
+    # Emails that may download interview diagnostics; read at startup, empty disables the privilege.
+    admin_emails: str = ""
 
     cv_parser_model: str = "openai/gpt-oss-20b"
     # Fictional company, role and interviewer name for an interview without a manual title.
@@ -90,6 +92,11 @@ class Settings(BaseSettings):
     @property
     def allowed_emails(self) -> frozenset[str]:
         emails = (email.strip().casefold() for email in self.auth_allowed_emails.split(","))
+        return frozenset(email for email in emails if email)
+
+    @property
+    def admin_email_set(self) -> frozenset[str]:
+        emails = (email.strip().casefold() for email in self.admin_emails.split(","))
         return frozenset(email for email in emails if email)
 
     @property
