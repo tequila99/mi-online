@@ -63,7 +63,7 @@ class SessionConfig(StrictModel):
     )
     tech_level: TechLevel
     language_level: CEFRLevel
-    duration_min: int = Field(ge=5, le=45, multiple_of=5)
+    duration_min: int = Field(ge=5, le=60, multiple_of=5)
     title: InterviewTitle | None = None
     scenario: FictionalRole | None = None
     mode: InterviewMode = InterviewMode.REALISM

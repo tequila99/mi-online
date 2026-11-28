@@ -47,6 +47,23 @@ const duration = ref<Duration>(saved?.duration_min ?? 15)
 const techLevels: TechLevel[] = ['junior', 'middle', 'senior', 'lead']
 const techLevelLabels = ['Junior', 'Middle', 'Senior', 'Lead']
 const languageLevels: LanguageLevel[] = ['A2', 'B1', 'B2', 'C1', 'C2']
+
+// Keep endpoint labels inside the track instead of centering them over its edges.
+function levelMarkers(labels: string[]) {
+  return labels.map((label, value) => ({
+    value,
+    label,
+    style: value === 0
+      ? { transform: 'translateX(0)' }
+      : value === labels.length - 1 ? { transform: 'translateX(-100%)' } : {},
+  }))
+}
+const techMarkers = levelMarkers(techLevelLabels)
+const languageMarkers = levelMarkers(languageLevels)
+const durationMarkers = computed(() => [
+  { value: 5, label: t('interviews.minutes', { count: 5 }), style: { transform: 'translateX(0)' } },
+  { value: 60, label: t('interviews.minutes', { count: 60 }), style: { transform: 'translateX(-100%)' } },
+])
 const techLevelIndex = computed({
   get: () => techLevels.indexOf(techLevel.value),
   set: (index: number) => { techLevel.value = techLevels[index]! },
@@ -148,11 +165,11 @@ async function start(): Promise<void> {
     aria-labelledby="interview-dialog-title"
   >
     <q-card class="interview-dialog">
-      <q-card-section class="row items-center justify-between q-gutter-sm">
+      <q-card-section class="interview-header row items-center no-wrap justify-between">
         <h2 id="interview-dialog-title" class="text-h6 q-my-none">{{ t('interviews.new') }}</h2>
         <q-btn flat round dense :icon="mdiClose" :aria-label="t('common.close')" :disable="starting" @click="open = false" />
       </q-card-section>
-      <q-card-section class="q-gutter-y-md">
+      <q-card-section class="app-form-stack">
         <q-input
           v-model="title"
           outlined dense maxlength="160"
@@ -172,36 +189,36 @@ async function start(): Promise<void> {
           @filter="filterScope"
         />
 
-        <div>
+        <div class="setup-slider">
           <div class="text-caption text-grey-7 q-mb-xs">{{ t('interviews.seniority') }}</div>
           <q-slider
             v-model="techLevelIndex"
             :min="0" :max="3" :step="1"
-            dense snap markers :marker-labels="techLevelLabels"
+            dense snap markers :marker-labels="techMarkers"
             color="primary"
             :aria-label="t('interviews.seniority')"
             :aria-valuetext="techLevelLabels[techLevelIndex]"
           />
         </div>
 
-        <div>
+        <div class="setup-slider">
           <div class="text-caption text-grey-7 q-mb-xs">{{ t('interviews.englishLevel') }}</div>
           <q-slider
             v-model="languageLevelIndex"
             :min="0" :max="4" :step="1"
-            dense snap markers :marker-labels="languageLevels"
+            dense snap markers :marker-labels="languageMarkers"
             color="primary"
             :aria-label="t('interviews.englishLevel')"
             :aria-valuetext="languageLevel"
           />
         </div>
 
-        <div>
-          <div class="text-caption text-grey-7 q-mb-xs">{{ t('interviews.duration') }}</div>
+        <div class="setup-slider">
+          <div class="text-caption text-grey-7 q-mb-xs">{{ t('interviews.duration') }}: {{ t('interviews.minutes', { count: duration }) }}</div>
           <q-slider
             v-model="duration"
-            :min="5" :max="45" :step="5"
-            dense markers marker-labels
+            :min="5" :max="60" :step="5"
+            dense snap markers :marker-labels="durationMarkers"
             color="primary"
             :aria-label="t('interviews.duration')"
             :aria-valuetext="t('interviews.minutes', { count: duration })"
@@ -240,6 +257,15 @@ async function start(): Promise<void> {
 <style scoped>
 .interview-dialog {
   width: min(100%, 540px);
+}
+.interview-header {
+  gap: 8px;
+}
+.setup-slider {
+  padding-inline: 12px;
+}
+.setup-slider :deep(.q-slider__marker-labels) {
+  white-space: nowrap;
 }
 .cv-hints-row {
   display: flex;

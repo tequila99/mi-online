@@ -14,6 +14,7 @@ export function useInterviewDeletion(onDeleted: () => void) {
     deleting.value = interview.session_id
     let confirmed = false
     quasar.dialog({
+      class: 'app-confirm-dialog',
       title: i18n.global.t('interviews.confirmDelete'),
       message: interview.config.title ?? interview.config.scope.join(', '),
       cancel: { label: i18n.global.t('common.cancel'), flat: true, noCaps: true },
