@@ -9,6 +9,7 @@ from mockint.adapters.null_pronunciation import NullPronunciationScorer
 from mockint.adapters.postgres.auth import PostgresAuth
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.job_queue import PostgresJobQueue
+from mockint.adapters.postgres.login_ticket import PostgresLoginTickets
 from mockint.adapters.postgres.repositories import (
     PostgresCVRepository,
     PostgresLevelHistoryRepository,
@@ -94,6 +95,8 @@ def build_services(settings: Settings) -> Services:
         api_key=settings.api_key.get_secret_value(),
         allow_unauthenticated=settings.allow_unauthenticated,
         auth=auth,
+        login_tickets=PostgresLoginTickets(db, settings.login_ticket_ttl_s) if auth else None,
+        login_ticket_ttl_s=settings.login_ticket_ttl_s,
         telegram_auth=PostgresTelegramAuth(db, jwt_secret, settings.allowed_username_set)
         if jwt_secret and settings.bot_token_list
         else None,

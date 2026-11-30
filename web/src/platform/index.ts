@@ -12,6 +12,8 @@ export interface PrimaryAction {
 export interface Platform {
   readonly kind: PlatformKind
   readonly canLogout: boolean
+  readonly isIOS?: boolean
+  openExternal(url: string): void
   initData(): string | null
   ready(): void
   backButton: { available: boolean; show(onClick: () => void): () => void }
@@ -25,6 +27,7 @@ export interface Platform {
 export class BrowserPlatform implements Platform {
   readonly kind = 'browser' as const
   readonly canLogout = true
+  openExternal(url: string): void { window.open(url, '_blank', 'noopener,noreferrer') }
   initData(): null { return null }
   ready(): void {}
   readonly backButton = { available: false, show: () => () => {} }

@@ -82,3 +82,18 @@ it('preserves launch params through initial hash router redirect', async () => {
     expect(sessionStorage.getItem('tapps/launchParams')).toContain('tgWebAppData')
   } finally { router.options.history.destroy() }
 })
+
+it('identifies iOS and opens a browser synchronously with the SDK', async () => {
+  const iosLaunch = new URLSearchParams(launch)
+  iosLaunch.set('tgWebAppPlatform', 'ios')
+  const events: string[] = []
+  mockTelegramEnv({ launchParams: iosLaunch, onEvent: (event) => {
+    events.push(event.name)
+    if (event.name === 'web_app_request_viewport') emitEvent('viewport_changed', { height: 720, width: 390, is_expanded: true, is_state_stable: true })
+  } })
+  const { createTelegramPlatform } = await import('./telegram')
+  const platform = await createTelegramPlatform()
+  expect(platform.isIOS).toBe(true)
+  platform.openExternal('https://example.test/#/ticket?t=secret')
+  expect(events).toContain('web_app_open_link')
+})

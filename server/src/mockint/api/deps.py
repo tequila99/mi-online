@@ -22,7 +22,7 @@ from mockint.ports import (
     TurnRepository,
     UserRepository,
 )
-from mockint.ports.auth import AuthRejected, AuthService, TelegramAuthService
+from mockint.ports.auth import AuthRejected, AuthService, LoginTicketService, TelegramAuthService
 
 ACCESS_COOKIE = "mockint_access"
 
@@ -48,6 +48,8 @@ class Services:
     api_key: str = ""
     allow_unauthenticated: bool = False
     auth: AuthService | None = None
+    login_tickets: LoginTicketService | None = None
+    login_ticket_ttl_s: int = 60
     telegram_auth: TelegramAuthService | None = None
     telegram_bot_tokens: tuple[str, ...] = ()
     telegram_max_age_s: int = 86400

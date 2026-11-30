@@ -2,6 +2,9 @@ import { shallowRef } from 'vue'
 
 import type { Platform } from '.'
 
+// Enable only if the Android device check finds the WebView file picker broken.
+export const TELEGRAM_FILE_PICKER_BROKEN = false
+
 export async function createTelegramPlatform(): Promise<Platform> {
   const sdk = await import('@tma.js/sdk-vue')
   sdk.init()
@@ -44,6 +47,8 @@ export async function createTelegramPlatform(): Promise<Platform> {
   let unsubscribePrimary: (() => void) | undefined
   return {
     kind: 'telegram',
+    isIOS: sdk.retrieveLaunchParams().tgWebAppPlatform === 'ios',
+    openExternal(url) { sdk.openLink(url) },
     canLogout: false,
     initData: () => raw,
     ready() {

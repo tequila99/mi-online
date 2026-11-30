@@ -4,6 +4,9 @@ import { computed, inject, onMounted, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
+import BrowserHandoff from '@/components/BrowserHandoff.vue'
+import { usePlatform } from '@/composables/platform'
+import { TELEGRAM_FILE_PICKER_BROKEN } from '@/platform/telegram'
 import ListAddButton from '@/components/ListAddButton.vue'
 import ListSearch from '@/components/ListSearch.vue'
 
@@ -13,6 +16,7 @@ import { usePrimaryAction } from '@/composables/usePrimaryAction'
 import { removedResumeKey, useResumeDeletion } from '@/features/cv/useResumeDeletion'
 
 const { t } = useI18n()
+const browserUpload = usePlatform().kind === 'telegram' && TELEGRAM_FILE_PICKER_BROKEN
 
 type Resume = Schemas['CVSummary']
 
@@ -66,6 +70,7 @@ function swipeDelete(cv: Resume, reset: () => void): void {
 
 <template>
   <q-page class="app-page resumes-page">
+    <BrowserHandoff v-if="browserUpload" return-to="/cv" :message="t('handoff.upload')" />
     <ListSearch
       v-model="search" :placeholder="t('resumes.searchPlaceholder')"
       :label="t('resumes.search')"

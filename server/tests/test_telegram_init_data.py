@@ -31,6 +31,15 @@ def test_signature_and_second_bot() -> None:
 
 
 @pytest.mark.parametrize(
+    ("first_name", "expected"), [("Ann", "Ann"), ("x" * 80, "x" * 64), (7, None)]
+)
+def test_first_name_is_display_only(first_name: object, expected: str | None) -> None:
+    user = json.dumps({"id": 42, "first_name": first_name})
+    launch = verify_init_data(signed(user=user), [BOT], now=NOW, max_age_s=86400)
+    assert launch.display_name == expected
+
+
+@pytest.mark.parametrize(
     "raw",
     [
         signed() + "&auth_date=1",

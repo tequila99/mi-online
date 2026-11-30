@@ -17,6 +17,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
 import { api, type SessionSummary } from '@/api/client'
+import BrowserHandoff from '@/components/BrowserHandoff.vue'
 import SpeechActivity from '@/components/SpeechActivity.vue'
 import InterviewHintPanel from '@/components/InterviewHintPanel.vue'
 import { useLiveSession } from '@/composables/live-session'
@@ -110,9 +111,14 @@ onScopeDispose(() => {
 })
 const startupExpired = shallowRef(false)
 const waitingForGreeting = computed(() =>
-  !startupExpired.value && !live.error.value && !live.hasAgentSpoken.value &&
+  !startupExpired.value && !live.error.value && !live.fallback.value && !live.needsAudioUnlock.value && !live.hasAgentSpoken.value &&
   ['connecting', 'live', 'reconnecting'].includes(live.phase.value),
 )
+const handoffMessage = computed(() => {
+  const reason = live.fallback.value
+  if (!reason) return t('handoff.ios')
+  return reason === 'device-error' ? t('handoff.voiceUnavailable') : t(`handoff.reason.${reason}`)
+})
 let startupTimer: ReturnType<typeof setTimeout> | undefined
 watch(waitingForGreeting, (waiting) => {
   clearTimeout(startupTimer)
@@ -229,7 +235,7 @@ function goToReport(): void {
 
 <template>
   <q-layout view="hHh lpR fFf" class="session-layout bg-dark text-white" :class="{ 'telegram-session': platform.kind === 'telegram' }">
-    <q-page-container :inert="waitingForGreeting" :aria-busy="waitingForGreeting">
+    <q-page-container :inert="waitingForGreeting ? true : undefined" :aria-busy="waitingForGreeting">
       <q-page class="q-pa-md session-page" :style-fn="() => ({ minHeight: '0' })">
         <div class="full-width row items-center justify-between">
           <q-btn
@@ -252,6 +258,12 @@ function goToReport(): void {
           <div v-if="startupExpired && !live.hasAgentSpoken.value" class="text-warning text-center" role="alert">
             {{ t('session.greetingTimeout') }}
           </div>
+          <BrowserHandoff
+            v-if="platform.kind === 'telegram' && (live.fallback.value || (platform.isIOS && live.phase.value === 'idle'))"
+            :return-to="`/session/${props.id}`"
+            :message="handoffMessage"
+          />
+          <q-btn v-if="live.needsAudioUnlock.value" outline :label="t('handoff.unlock')" @click="live.unlockAudio" />
           <div v-if="live.error.value" class="text-negative text-center" role="alert">
             {{ live.error.value }}
           </div>

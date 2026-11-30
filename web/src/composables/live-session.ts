@@ -11,6 +11,8 @@ import {
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { i18n } from '@/i18n'
+import { usePlatform } from '@/composables/platform'
+import { preflight, type PreflightResult } from '@/features/session/mediaPreflight'
 import { speechBands } from '@/features/session/audioMeter'
 import { api } from '@/api/client'
 import { describeError } from '@/api/errors'
@@ -30,8 +32,26 @@ export type LivePhase =
 const TRANSCRIPTION_TOPIC = 'lk.transcription'
 const RPC_TIMEOUT_MS = 5000
 
+/** WebView audio promises can remain pending until a new gesture. */
+async function audioAttempt(start: () => Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const pending = start()
+    await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Audio unlock timeout')), 3000)
+      }),
+    ])
+  } finally { clearTimeout(timer) }
+}
+
 /** One live interview: the LiveKit room, speaking indicators, captions and agent controls. */
 export function useLiveSession(sessionId: () => string) {
+  const platform = usePlatform()
+  let disposed = false
+  const fallback = shallowRef<Exclude<PreflightResult, 'ok'> | 'device-error' | null>(null)
+  const needsAudioUnlock = shallowRef(false)
   const phase = ref<LivePhase>('idle')
   const error = ref('')
   const agentSpeaking = ref(false)
@@ -118,6 +138,12 @@ export function useLiveSession(sessionId: () => string) {
   }
 
   function bind(r: Room): void {
+    r.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (platform.kind === 'telegram') needsAudioUnlock.value = !r.canPlaybackAudio
+    })
+    r.on(RoomEvent.MediaDevicesError, () => {
+      if (platform.kind === 'telegram') fallback.value = 'device-error'
+    })
     r.on(RoomEvent.TrackSubscribed, (track, _, participant) => {
       if (track.kind === Track.Kind.Audio) {
         if (participant.kind === ParticipantKind.AGENT) attachMeter('agent', track.mediaStreamTrack)
@@ -211,9 +237,22 @@ export function useLiveSession(sessionId: () => string) {
     }
     phase.value = 'connecting'
     error.value = ''
+    fallback.value = null
+    needsAudioUnlock.value = false
+    if (platform.kind === 'telegram') {
+      const result = meterContext ? await preflight(meterContext) : 'playback-blocked'
+      if (disposed) return
+      if (result !== 'ok') {
+        phase.value = 'idle'
+        if (result === 'playback-blocked') needsAudioUnlock.value = true
+        else fallback.value = result
+        return
+      }
+    }
     const { data, error: err, response } = await api.POST('/api/sessions/{session_id}/token', {
       params: { path: { session_id: sessionId() } },
     })
+    if (disposed) return
     if (!data) {
       await disconnectRoom()
       if (isQuotaError(err)) {
@@ -237,7 +276,16 @@ export function useLiveSession(sessionId: () => string) {
       bind(next)
       room.value = next
       await next.connect(data.url, data.token)
-      await next.startAudio()
+      if (disposed) { await disconnectRoom(); return }
+      try {
+        if (platform.kind === 'telegram') await audioAttempt(() => next.startAudio())
+        else await next.startAudio()
+      } catch {
+        if (platform.kind !== 'telegram') throw new Error('Audio playback failed')
+        needsAudioUnlock.value = true
+      }
+      if (disposed) return
+      if (platform.kind === 'telegram' && !next.canPlaybackAudio) needsAudioUnlock.value = true
       phase.value = 'live'
       // The interview clock on the server never stops, so neither does ours: it counts from the
       // first connection, also across drops.
@@ -246,6 +294,7 @@ export function useLiveSession(sessionId: () => string) {
         elapsedS.value = Math.floor((Date.now() - (startedAt ?? Date.now())) / 1000)
       }, 1000)
     } catch (e) {
+      if (platform.kind === 'telegram') fallback.value = 'device-error'
       error.value = describeError(e, i18n.global.t('session.connectionFailed'))
       await disconnectRoom()
       phase.value = 'idle'
@@ -256,6 +305,26 @@ export function useLiveSession(sessionId: () => string) {
     await setMic(true)
   }
 
+  async function unlockAudio(): Promise<void> {
+    try {
+      // Invoke both synchronously in this new gesture, before awaiting anything.
+      await audioAttempt(() => Promise.all([meterContext?.resume(), room.value?.startAudio()]))
+      if (disposed) return
+      if (meterContext?.state !== 'running' || (room.value && !room.value.canPlaybackAudio)) {
+        fallback.value = 'playback-blocked'
+        needsAudioUnlock.value = false
+        return
+      }
+      needsAudioUnlock.value = false
+      if (!room.value) await connect()
+    } catch {
+      if (!disposed) {
+        needsAudioUnlock.value = false
+        fallback.value = 'playback-blocked'
+      }
+    }
+  }
+
   async function setMic(enabled: boolean): Promise<void> {
     micPending.value = enabled
     try {
@@ -264,6 +333,7 @@ export function useLiveSession(sessionId: () => string) {
       error.value = ''
     } catch (e) {
       micEnabled.value = false
+      if (platform.kind === 'telegram') fallback.value = 'device-error'
       error.value = micDeniedHint(e) ?? describeError(e, i18n.global.t('session.micFailed'))
     } finally {
       micPending.value = false
@@ -322,10 +392,14 @@ export function useLiveSession(sessionId: () => string) {
 
   // Leaving the page drops the connection; the reconnect window protects the interview.
   onBeforeUnmount(() => {
+    disposed = true
     void disconnectRoom()
   })
 
   return {
+    fallback,
+    needsAudioUnlock,
+    unlockAudio,
     volume,
     phase,
     error,

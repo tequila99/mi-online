@@ -61,6 +61,7 @@ class PostgresTelegramAuth:
                     )
                 )
                 assert identity is not None
+            identity.display_name = launch.display_name
             identity.username = launch.username
             identity.language_code = launch.language_code
             identity.last_login_at = now

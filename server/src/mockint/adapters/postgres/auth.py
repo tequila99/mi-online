@@ -10,6 +10,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from mockint.adapters.postgres.jwt_tokens import JwtCodec
 from mockint.adapters.postgres.repositories import Factory
@@ -241,9 +242,6 @@ class PostgresAuth:
             raise AuthRejected
         if account.verification_id is not None:
             raise EmailUnconfirmed
-        now = datetime.now(UTC)
-        session_id, refresh_id = uuid4(), uuid4()
-        expires = now + timedelta(seconds=REFRESH_TTL)
         async with self._db.begin() as db:
             current_hash = await db.scalar(
                 select(AuthAccountRow.password_hash)
@@ -252,16 +250,23 @@ class PostgresAuth:
             )
             if current_hash != hashed:
                 raise AuthRejected
-            await db.execute(delete(AuthSessionRow).where(AuthSessionRow.expires_at <= now))
-            db.add(
-                AuthSessionRow(
-                    id=session_id,
-                    user_id=account.user_id,
-                    refresh_id=refresh_id,
-                    expires_at=expires,
-                )
+            return await self._open_session(db, account.user_id)
+
+    async def open_session(self, user_id: UUID) -> tuple[str, str]:
+        async with self._db.begin() as db:
+            return await self._open_session(db, user_id)
+
+    async def _open_session(self, db: AsyncSession, user_id: UUID) -> tuple[str, str]:
+        now = datetime.now(UTC)
+        session_id, refresh_id = uuid4(), uuid4()
+        expires = now + timedelta(seconds=REFRESH_TTL)
+        await db.execute(delete(AuthSessionRow).where(AuthSessionRow.expires_at <= now))
+        db.add(
+            AuthSessionRow(
+                id=session_id, user_id=user_id, refresh_id=refresh_id, expires_at=expires
             )
-        return self._tokens(account.user_id, session_id, refresh_id, now, expires)
+        )
+        return self._tokens(user_id, session_id, refresh_id, now, expires)
 
     def _tokens(
         self,

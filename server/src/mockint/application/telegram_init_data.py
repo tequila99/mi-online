@@ -45,6 +45,16 @@ def verify_init_data(
             value = user.get(key)
             if value is not None and (not isinstance(value, str) or len(value) > limit):
                 raise ValueError()
-        return TelegramLaunch(uid, user.get("username"), user.get("language_code"), date, matched)
+        # Display only: an unusually long or malformed name must not block the sign-in.
+        first_name = user.get("first_name")
+        display_name = first_name[:64] if isinstance(first_name, str) else None
+        return TelegramLaunch(
+            uid,
+            user.get("username"),
+            user.get("language_code"),
+            date,
+            matched,
+            display_name,
+        )
     except (ValueError, KeyError, TypeError, UnicodeError) as exc:
         raise InitDataRejected("Invalid Telegram launch data") from exc

@@ -8,6 +8,7 @@ declare module 'vue-router' {
 }
 
 export const routes: RouteRecordRaw[] = [
+  { path: '/ticket', name: 'ticket', meta: { public: true }, component: () => import('@/pages/TicketPage.vue') },
   { path: '/telegram-denied', name: 'telegram-denied', meta: { public: true }, component: () => import('@/pages/TelegramDeniedPage.vue') },
   ...(import.meta.env.VITE_TELEGRAM_DEBUG === true ? [{ path: '/dev/media', name: 'dev-media', meta: { public: true }, component: () => import('@/pages/DevMediaPage.vue') }] : []),
   {

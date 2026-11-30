@@ -34,6 +34,7 @@ class Settings(BaseSettings):
 
     telegram_bot_tokens: SecretStr = SecretStr("")
     telegram_allowed_usernames: str = ""
+    login_ticket_ttl_s: int = Field(default=60, gt=0)
     telegram_init_data_max_age_s: int = Field(default=86400, gt=0)
 
     @property

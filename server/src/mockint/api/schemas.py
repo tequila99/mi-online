@@ -122,3 +122,26 @@ class MeResponse(StrictModel):
 
 class MeUpdate(StrictModel):
     language: Literal["ru", "en"]
+
+
+class TicketIssueInput(StrictModel):
+    return_to: str = Field(
+        pattern=r"^(?:/|/cv|/(?:session|reports|cv)/[0-9a-f-]{36})$", max_length=200
+    )
+
+
+class TicketInput(StrictModel):
+    ticket: str = Field(min_length=1, max_length=128, repr=False)
+
+
+class TicketLink(StrictModel):
+    url: str
+    expires_in: int
+
+
+class TicketPreview(StrictModel):
+    display_name: str | None
+
+
+class TicketRedeemed(StrictModel):
+    return_to: str
