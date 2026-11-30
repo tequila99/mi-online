@@ -56,7 +56,7 @@ async def engine(migrated_url: str) -> AsyncIterator[AsyncEngine]:
     """Async engine on a migrated database with all tables emptied."""
     engine = create_engine(migrated_url)
     async with engine.begin() as conn:
-        tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
+        tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables if t.name != "tier")
         await conn.execute(text(f"TRUNCATE {tables} CASCADE"))
     yield engine
     await engine.dispose()

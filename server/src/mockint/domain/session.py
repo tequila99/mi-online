@@ -54,6 +54,10 @@ class FictionalRole(StrictModel):
     company: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=75)]
 
 
+DURATION_STEP_MIN = 5
+DURATION_GRACE_MIN = 2
+
+
 class SessionConfig(StrictModel):
     """Interview settings as accepted from the client, frozen at session start."""
 
@@ -63,7 +67,7 @@ class SessionConfig(StrictModel):
     )
     tech_level: TechLevel
     language_level: CEFRLevel
-    duration_min: int = Field(ge=5, le=60, multiple_of=5)
+    duration_min: int = Field(ge=DURATION_STEP_MIN, le=60, multiple_of=DURATION_STEP_MIN)
     title: InterviewTitle | None = None
     scenario: FictionalRole | None = None
     mode: InterviewMode = InterviewMode.REALISM

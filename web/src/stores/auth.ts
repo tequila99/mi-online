@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 import { i18n } from '@/i18n'
+import { useProfileStore } from '@/stores/profile'
 import { authRequest, refreshSession, revokeSession } from '@/api/auth'
 
 async function readDiagnostics(response: Response): Promise<boolean> {
@@ -37,6 +38,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function logout(): Promise<void> {
     const response = await revokeSession()
     if (!response.ok) throw new Error(i18n.global.t('auth.logoutFailed'))
+    useProfileStore().clear()
     authenticated.value = false
     diagnostics.value = false
   }

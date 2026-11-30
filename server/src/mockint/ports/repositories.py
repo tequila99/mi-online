@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
+from mockint.domain.quota import TierLimit, UserProfile
 from mockint.domain.records import (
     CVRecord,
     InterviewHistoryRecord,
@@ -24,6 +25,10 @@ class CVNotFoundError(LookupError):
 
 @runtime_checkable
 class UserRepository(Protocol):
+    async def profile(self, user_id: UUID) -> UserProfile: ...
+
+    async def set_language(self, user_id: UUID, language: str) -> None: ...
+
     async def ensure(self, user_id: UUID) -> UserRecord:
         """Return the user, creating it when missing (the default MVP user)."""
         ...
@@ -50,6 +55,18 @@ class CVRepository(Protocol):
 
 @runtime_checkable
 class SessionRepository(Protocol):
+    async def list_for_quota(
+        self, user_id: UUID, since: datetime, until: datetime
+    ) -> list[SessionRecord]: ...
+
+    async def reserve(
+        self, user_id: UUID, session_id: UUID, limit: TierLimit | None
+    ) -> SessionRecord | None: ...
+
+    async def release_stale_reservations(self, reserved_before: datetime) -> int:
+        """Free the minutes of never-started sessions whose last token was issued earlier."""
+        ...
+
     async def create(
         self, user_id: UUID, config: SessionConfigSnapshot, cv_id: UUID | None = None
     ) -> SessionRecord: ...
@@ -87,6 +104,7 @@ class SessionRepository(Protocol):
         status: SessionStatus,
         *,
         end_reason: str | None = None,
+        ended_at: datetime | None = None,
     ) -> SessionRecord | None:
         """Stamp ``started_at``/``ended_at`` on the matching transitions."""
         ...

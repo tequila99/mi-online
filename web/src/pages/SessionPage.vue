@@ -21,6 +21,7 @@ import SpeechActivity from '@/components/SpeechActivity.vue'
 import InterviewHintPanel from '@/components/InterviewHintPanel.vue'
 import { useLiveSession } from '@/composables/live-session'
 import { useInterviewHint } from '@/features/session/useInterviewHint'
+import { useProfileStore } from '@/stores/profile'
 import { formatClock } from '@/shared/format'
 
 const { t } = useI18n()
@@ -192,6 +193,7 @@ function confirmEnd(): void {
 }
 
 function goToReport(): void {
+  void useProfileStore().refresh()
   void router.replace({ name: 'report', params: { id: props.id } })
 }
 </script>

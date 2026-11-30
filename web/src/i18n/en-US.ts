@@ -1,4 +1,12 @@
 export default {
+  quota: {
+    loadFailed: 'Could not update your allowance. Please retry.',
+    remaining: 'Remaining today: {count} min',
+    exhausted: 'Daily limit reached. Resets at {time}',
+    resets: 'Limit resets at {time}',
+    tooLong: 'You can start an interview of up to {count} min',
+  },
+
   common: {
     menu: "Menu",
     mainMenu: "Main menu",
@@ -22,6 +30,7 @@ export default {
     resumes: "CVs",
   },
   settings: {
+    saveFailed: 'Could not save language',
     interfaceLanguage: "Interface language",
   },
   interviews: {

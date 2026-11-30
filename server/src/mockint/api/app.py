@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from mockint.api.deps import Services
-from mockint.api.routes import auth, cv, health, reports, sessions
+from mockint.api.routes import auth, cv, health, me, reports, sessions
 
 
 def build_app(services: Services, *, version: str) -> FastAPI:
@@ -24,6 +24,6 @@ def build_app(services: Services, *, version: str) -> FastAPI:
     app.state.services = services
     app.state.version = version
     app.include_router(health.router, prefix="/api")
-    for router in (auth.router, sessions.router, cv.router, reports.router):
+    for router in (auth.router, me.router, sessions.router, cv.router, reports.router):
         app.include_router(router, prefix="/api")
     return app

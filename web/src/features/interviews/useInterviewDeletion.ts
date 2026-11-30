@@ -3,6 +3,7 @@ import { shallowRef } from 'vue'
 
 import { api } from '@/api/client'
 import { i18n } from '@/i18n'
+import { useProfileStore } from '@/stores/profile'
 import type { InterviewHistoryItem } from './useInterviewHistory'
 
 export function useInterviewDeletion(onDeleted: () => void) {
@@ -34,6 +35,7 @@ export function useInterviewDeletion(onDeleted: () => void) {
       })
       if (!response.ok && response.status !== 404) throw new Error('Could not delete interview')
       onDeleted()
+      await useProfileStore().refresh()
     } catch {
       quasar.notify({ type: 'negative', message: i18n.global.t('interviews.deleteFailed') })
     } finally {

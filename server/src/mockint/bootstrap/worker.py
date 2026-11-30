@@ -35,6 +35,8 @@ def build_reaper(settings: Settings, db: async_sessionmaker[AsyncSession]) -> St
         reports=PostgresReportRepository(db),
         jobs=PostgresJobQueue(db),
         stale_after_s=settings.session_stale_s,
+        # Past the last token's lifetime plus the time an agent needs to report the start.
+        reservation_ttl_s=settings.livekit_token_ttl_s + settings.session_stale_s,
     )
 
 

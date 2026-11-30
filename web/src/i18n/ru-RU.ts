@@ -1,6 +1,14 @@
 import type { MessageSchema } from './index'
 
 export default {
+  quota: {
+    loadFailed: 'Не удалось обновить лимит. Повторите попытку.',
+    remaining: 'Осталось сегодня: {count} мин',
+    exhausted: 'Лимит на сегодня исчерпан, обновится в {time}',
+    resets: 'Лимит обновится в {time}',
+    tooLong: 'Сейчас можно пройти интервью до {count} мин',
+  },
+
   common: {
     menu: "Меню",
     mainMenu: "Главное меню",
@@ -24,6 +32,7 @@ export default {
     resumes: "Резюме",
   },
   settings: {
+    saveFailed: 'Не удалось сохранить язык',
     interfaceLanguage: "Язык интерфейса",
   },
   interviews: {

@@ -1,13 +1,14 @@
 import hmac
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request, status
 
 from mockint.application.cv import CVService
 from mockint.application.sessions import SessionService
+from mockint.domain.quota import TierLimit
 from mockint.domain.session import InterviewerVoice
 from mockint.ports import (
     BlobStore,
@@ -58,12 +59,18 @@ def get_services(request: Request) -> Services:
 ServicesDep = Annotated[Services, Depends(get_services)]
 
 
-async def require_owner(
+@dataclass(frozen=True, slots=True)
+class Principal:
+    user_id: UUID
+    kind: Literal["account", "telegram", "api_key", "open"]
+
+
+async def require_principal(
     request: Request,
     services: ServicesDep,
     x_api_key: Annotated[str | None, Header()] = None,
     authorization: Annotated[str | None, Header()] = None,
-) -> UUID:
+) -> Principal:
     """Resolve the authenticated account or the legacy API integration owner."""
     if services.auth is not None and not (x_api_key or authorization):
         if (
@@ -72,20 +79,42 @@ async def require_owner(
         ):
             raise HTTPException(403, "Invalid request origin")
         try:
-            return await services.auth.authenticate(request.cookies.get(ACCESS_COOKIE, ""))
+            return Principal(
+                await services.auth.authenticate(request.cookies.get(ACCESS_COOKIE, "")), "account"
+            )
         except AuthRejected as exc:
             raise HTTPException(401, "Authentication required") from exc
     if not services.api_key:
         if services.allow_unauthenticated and services.auth is None:
-            return services.user_id
+            return Principal(services.user_id, "open")
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="API key is not configured")
     given = x_api_key or (authorization or "").removeprefix("Bearer ").strip()
     if not hmac.compare_digest(given.encode(), services.api_key.encode()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid or missing API key")
-    return services.user_id
+    return Principal(services.user_id, "api_key")
+
+
+PrincipalDep = Annotated[Principal, Depends(require_principal)]
+
+
+async def require_owner(principal: PrincipalDep) -> UUID:
+    return principal.user_id
 
 
 UserDep = Annotated[UUID, Depends(require_owner)]
+
+
+async def resolve_limit(
+    request: Request, services: ServicesDep, principal: PrincipalDep
+) -> TierLimit | None:
+    if principal.kind in {"api_key", "open"}:
+        return None
+    if principal.kind == "account" and await is_admin(request, services) == principal.user_id:
+        return None
+    return (await services.users.profile(principal.user_id)).tier
+
+
+LimitDep = Annotated[TierLimit | None, Depends(resolve_limit)]
 
 
 async def is_admin(request: Request, services: Services) -> UUID | None:

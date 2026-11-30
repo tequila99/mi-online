@@ -654,3 +654,142 @@ async def test_inactive_interview_or_report_hides_progress_but_preserves_rows(
     async with async_sessionmaker(engine)() as db:
         assert await db.get(tables.TurnRow, turn_id) is not None
         assert await db.get(tables.LevelHistoryRow, level_id) is not None
+
+
+async def test_account_quota_profile_and_launch(env: Env) -> None:
+    from datetime import timedelta
+    from unittest.mock import AsyncMock
+
+    from mockint.ports.auth import AuthService
+
+    auth = AsyncMock(spec=AuthService)
+    auth.origin = "http://test"
+    auth.authenticate.return_value = env.services.user_id
+    auth.confirmed_email.return_value = "candidate@example.com"
+    services = dataclasses.replace(env.services, auth=auth)
+    app = build_app(services, version="test")
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Origin": auth.origin},
+    ) as http:
+        profile = await http.get("/api/me")
+        assert profile.headers["cache-control"] == "no-store"
+        assert profile.json()["unlimited"] is False
+        assert profile.json()["tier"]["code"] == "free"
+        assert profile.json()["quota"]["allowed_max_min"] == 10
+        updated = await http.patch("/api/me", json={"language": "ru"})
+        assert updated.status_code == 200
+        assert updated.json()["language"] == "ru"
+        assert updated.headers["cache-control"] == "no-store"
+        assert (await http.patch("/api/me", json={"language": "de"})).status_code == 422
+        too_long = await http.post("/api/sessions", json={"config": CONFIG})
+        assert too_long.status_code == 409
+        assert too_long.json()["allowed_max_min"] == 10
+        config = {**CONFIG, "duration_min": 10}
+        first = await http.post("/api/sessions", json={"config": config})
+        second = await http.post("/api/sessions", json={"config": config})
+        assert first.status_code == second.status_code == 201
+        assert (await http.get("/api/me")).json()["quota"]["used_today_min"] == 0
+        sid = second.json()["session_id"]
+        token_path = f"/api/sessions/{sid}/token"
+        assert (await http.post(token_path)).status_code == 200
+        assert (await http.get("/api/me")).json()["quota"]["used_today_min"] == 10
+        assert (await http.post(token_path)).status_code == 200
+        denied = await http.post("/api/sessions", json={"config": config})
+        assert denied.status_code == 429
+        assert denied.json()["remaining_today_min"] == 0
+        assert (
+            await http.post(f"/api/sessions/{first.json()['session_id']}/token")
+        ).status_code == 429
+        active = await services.sessions.set_status(
+            services.user_id, uuid.UUID(sid), SessionStatus.ACTIVE
+        )
+        assert active is not None
+        assert active.started_at is not None
+        await services.sessions.set_status(
+            services.user_id,
+            uuid.UUID(sid),
+            SessionStatus.INTERRUPTED,
+            ended_at=active.started_at + timedelta(minutes=2),
+        )
+        assert (await http.delete(f"/api/sessions/{sid}")).status_code == 204
+        assert (await http.get("/api/me")).json()["quota"]["used_today_min"] == 2
+        assert (await http.post(token_path)).status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["admin", "api_key", "open"])
+async def test_unlimited_profile_and_session(env: Env, kind: str) -> None:
+    from unittest.mock import AsyncMock
+
+    from mockint.ports.auth import AuthService
+
+    auth = AsyncMock(spec=AuthService)
+    auth.origin = "http://test"
+    auth.authenticate.return_value = env.services.user_id
+    auth.confirmed_email.return_value = "admin@example.com"
+    services = dataclasses.replace(
+        env.services,
+        auth=auth if kind != "open" else None,
+        api_key="key" if kind == "api_key" else "",
+        admin_emails=frozenset({"admin@example.com"}),
+    )
+    app = build_app(services, version="test")
+    headers = {"X-API-Key": "key"} if kind == "api_key" else {"Origin": "http://test"}
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test", headers=headers
+    ) as http:
+        me = await http.get("/api/me")
+        assert me.status_code == 200
+        assert me.json()["unlimited"] is True
+        assert me.json()["quota"] is None
+        assert me.json()["tier"] is None
+        assert (await http.patch("/api/me", json={"language": "en"})).status_code == (
+            200 if kind == "admin" else 403
+        )
+        response = await http.post("/api/sessions", json={"config": {**CONFIG, "duration_min": 60}})
+        assert response.status_code == 201
+        assert (
+            await http.post(f"/api/sessions/{response.json()['session_id']}/token")
+        ).status_code == 200
+
+
+async def test_disconnect_finalization_uses_disconnect_instead_of_late_end(
+    env: Env, migrated_url: str
+) -> None:
+    from datetime import timedelta
+
+    from mockint.domain.events import (
+        ConnectionEvent,
+        ConnectionPayload,
+        SessionEndedEvent,
+        SessionEndedPayload,
+    )
+
+    created = await _create_session(env)
+    sid, uid = uuid.UUID(created["session_id"]), env.services.user_id
+    active = await env.services.sessions.set_status(uid, sid, SessionStatus.ACTIVE)
+    assert active is not None
+    assert active.started_at is not None
+    disconnected = active.started_at + timedelta(minutes=2)
+    envelope = {"session_id": sid, "ts": disconnected, "offset_ms": 120000}
+    await env.services.events.append(
+        ConnectionEvent(
+            id=uuid.uuid4(), seq=0, **envelope, payload=ConnectionPayload(state="disconnected")
+        )
+    )
+    envelope["ts"] = disconnected + timedelta(minutes=5)
+    await env.services.events.append(
+        SessionEndedEvent(
+            id=uuid.uuid4(), seq=1, **envelope, payload=SessionEndedPayload(reason="disconnect")
+        )
+    )
+    await finalize_session(
+        sid,
+        uid,
+        "disconnect",
+        Settings(_env_file=None, database_url=migrated_url, blob_root=env.blob_root),
+    )
+    done = await env.services.sessions.get(uid, sid)
+    assert done is not None
+    assert done.ended_at == disconnected

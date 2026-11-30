@@ -14,6 +14,8 @@ import { i18n } from '@/i18n'
 import { speechBands } from '@/features/session/audioMeter'
 import { api } from '@/api/client'
 import { describeError } from '@/api/errors'
+import { isQuotaError, quotaMessage } from '@/features/interviews/quota'
+import { useProfileStore } from '@/stores/profile'
 import { decodeLiveHint, type LiveHint } from '@/features/session/liveHint'
 import { upsertCaption, requestPayload, type Caption, type RequestKind } from '@/features/session/captions'
 
@@ -214,6 +216,12 @@ export function useLiveSession(sessionId: () => string) {
     })
     if (!data) {
       await disconnectRoom()
+      if (isQuotaError(err)) {
+        error.value = quotaMessage(err)
+        phase.value = 'idle'
+        await useProfileStore().refresh()
+        return
+      }
       error.value =
         response.status === 409
           ? i18n.global.t('session.closed')
@@ -221,6 +229,7 @@ export function useLiveSession(sessionId: () => string) {
       phase.value = response.status === 409 ? 'ended' : 'idle'
       return
     }
+    void useProfileStore().refresh()
     try {
       await disconnectRoom(true)
       if (!meterFrame) meterFrame = requestAnimationFrame(readMeters)

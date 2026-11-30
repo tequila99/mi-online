@@ -4,10 +4,12 @@ import { onMounted, onUnmounted, provide, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
+import { useProfileStore } from '@/stores/profile'
 import MainMenu from '@/components/MainMenu.vue'
 import { removedResumeKey } from '@/features/cv/useResumeDeletion'
 
 const { t } = useI18n()
+const profile = useProfileStore()
 
 const route = useRoute()
 provide(removedResumeKey, shallowRef<string | null>(null))
@@ -47,6 +49,10 @@ onUnmounted(() => portrait.removeEventListener('change', updateFooter))
     </q-drawer>
 
     <q-page-container>
+      <q-banner v-if="profile.failed" role="alert">
+        {{ t('quota.loadFailed') }}
+        <template #action><q-btn flat :label="t('common.retry')" @click="profile.refresh" /></template>
+      </q-banner>
       <router-view />
     </q-page-container>
 

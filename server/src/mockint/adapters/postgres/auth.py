@@ -13,7 +13,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from mockint.adapters.postgres.repositories import Factory
-from mockint.adapters.postgres.tables import AuthAccountRow, AuthSessionRow, UserRow
+from mockint.adapters.postgres.tables import FREE_TIER_ID, AuthAccountRow, AuthSessionRow, UserRow
 from mockint.ports.auth import (
     ACCESS_TTL,
     REFRESH_TTL,
@@ -105,7 +105,7 @@ class PostgresAuth:
             self._hasher.hash, password, limiter=self._hash_limit
         )
         async with self._db.begin() as db:
-            db.add(UserRow(id=user_id))
+            db.add(UserRow(id=user_id, tier_id=FREE_TIER_ID))
             await db.flush()
             new_email = await db.scalar(
                 insert(AuthAccountRow)

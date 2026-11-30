@@ -57,6 +57,7 @@ class SessionRecord(StrictModel):
     created_at: AwareDatetime
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
+    reserved_at: AwareDatetime | None = None
 
 
 class InterviewHistoryRecord(StrictModel):

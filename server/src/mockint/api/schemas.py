@@ -89,3 +89,36 @@ class ReportSummary(StrictModel):
     cefr: CEFRLevel | None
     partial: bool
     status: Literal["pending", "running", "ready", "failed"]
+
+
+class TierOut(StrictModel):
+    code: str
+    name: str
+    daily_minutes: int
+    max_session_minutes: int
+
+
+class QuotaOut(StrictModel):
+    used_today_min: int
+    remaining_today_min: int
+    allowed_max_min: int
+    resets_at: AwareDatetime
+
+
+class QuotaError(StrictModel):
+    detail: str
+    allowed_max_min: int
+    remaining_today_min: int
+    resets_at: AwareDatetime
+
+
+class MeResponse(StrictModel):
+    user_id: UUID
+    unlimited: bool
+    tier: TierOut | None
+    quota: QuotaOut | None
+    language: Literal["ru", "en"] | None
+
+
+class MeUpdate(StrictModel):
+    language: Literal["ru", "en"]
