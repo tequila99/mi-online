@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 
 import { api, type CVUploaded, type Schemas } from '@/api/client'
 import CvUploadDialog from '@/components/CvUploadDialog.vue'
+import { useNotify } from '@/composables/useHaptics'
 import { useResumeDeletion } from '@/features/cv/useResumeDeletion'
 import { platform } from '@/platform'
 import { useAuthStore } from '@/stores/auth'
@@ -20,6 +21,7 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 const quasar = useQuasar()
+const notify = useNotify()
 const resumes = shallowRef<Schemas['CVSummary'][]>([])
 const loading = shallowRef(true)
 const failed = shallowRef(false)
@@ -65,7 +67,7 @@ async function logout(): Promise<void> {
     emit('close')
     await router.replace({ name: 'login' })
   } catch {
-    quasar.notify({ type: 'negative', message: t('common.logoutFailed') })
+    notify({ type: 'negative', message: t('common.logoutFailed') })
   }
 }
 </script>

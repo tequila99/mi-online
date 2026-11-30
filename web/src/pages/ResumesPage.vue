@@ -9,6 +9,7 @@ import ListSearch from '@/components/ListSearch.vue'
 
 import { api, type CVUploaded, type Schemas } from '@/api/client'
 import CvUploadDialog from '@/components/CvUploadDialog.vue'
+import { usePrimaryAction } from '@/composables/usePrimaryAction'
 import { removedResumeKey, useResumeDeletion } from '@/features/cv/useResumeDeletion'
 
 const { t } = useI18n()
@@ -25,6 +26,9 @@ const filteredResumes = computed(() => {
 const loading = shallowRef(true)
 const failed = shallowRef(false)
 const uploadOpen = shallowRef(false)
+const { inline } = usePrimaryAction(() => uploadOpen.value ? null
+  : { label: t('resumes.add'), enabled: true, onClick: () => { uploadOpen.value = true } })
+
 const { deleting, confirmDelete } = useResumeDeletion(removeFromList)
 const removedResume = inject(removedResumeKey)
 if (removedResume) watch(removedResume, (id) => { if (id) removeFromList(id) })
@@ -113,7 +117,7 @@ function swipeDelete(cv: Resume, reset: () => void): void {
       </q-slide-item>
     </q-list>
 
-    <ListAddButton :label="t('resumes.add')" @click="uploadOpen = true" />
+    <ListAddButton v-if="inline" :label="t('resumes.add')" @click="uploadOpen = true" />
     <CvUploadDialog v-model="uploadOpen" @uploaded="openUploaded" />
   </q-page>
 </template>

@@ -2,12 +2,14 @@ import { useQuasar } from 'quasar'
 import { shallowRef } from 'vue'
 
 import { api } from '@/api/client'
+import { useNotify } from '@/composables/useHaptics'
 import { i18n } from '@/i18n'
 import { useProfileStore } from '@/stores/profile'
 import type { InterviewHistoryItem } from './useInterviewHistory'
 
 export function useInterviewDeletion(onDeleted: () => void) {
   const quasar = useQuasar()
+  const notify = useNotify()
   const deleting = shallowRef<string | null>(null)
 
   function confirmDelete(interview: InterviewHistoryItem): void {
@@ -37,7 +39,7 @@ export function useInterviewDeletion(onDeleted: () => void) {
       onDeleted()
       await useProfileStore().refresh()
     } catch {
-      quasar.notify({ type: 'negative', message: i18n.global.t('interviews.deleteFailed') })
+      notify({ type: 'negative', message: i18n.global.t('interviews.deleteFailed') })
     } finally {
       deleting.value = null
     }

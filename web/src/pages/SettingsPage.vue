@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 
 import SettingsSelect from '@/components/SettingsSelect.vue'
+import { useNotify } from '@/composables/useHaptics'
 import type { AppLocale } from '@/i18n'
 import { useProfileStore } from '@/stores/profile'
 import { resetTime } from '@/features/interviews/quota'
 
 const { locale, t } = useI18n({ useScope: 'global' })
 const profile = useProfileStore()
-const quasar = useQuasar()
+const notify = useNotify()
 async function changeLanguage(value: string): Promise<void> {
   try { await profile.setLanguage(value === 'ru-RU' ? 'ru-RU' : 'en-US') }
-  catch { quasar.notify({ type: 'negative', message: t('settings.saveFailed') }) }
+  catch { notify({ type: 'negative', message: t('settings.saveFailed') }) }
 }
 const languages: { label: string; value: AppLocale }[] = [
   { label: 'English', value: 'en-US' },

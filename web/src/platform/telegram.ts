@@ -1,3 +1,5 @@
+import { shallowRef } from 'vue'
+
 import type { Platform } from '.'
 
 export async function createTelegramPlatform(): Promise<Platform> {
@@ -9,14 +11,90 @@ export async function createTelegramPlatform(): Promise<Platform> {
     const { default: eruda } = await import('eruda')
     eruda.init()
   }
+
+  const { backButton, mainButton, miniApp, themeParams, viewport, hapticFeedback, closingBehavior, swipeBehavior } = sdk
+  for (const feature of [themeParams, miniApp, backButton, mainButton, closingBehavior, swipeBehavior]) {
+    if (feature.mount.isAvailable()) feature.mount()
+  }
+  if (backButton.hide.isAvailable()) backButton.hide()
+  if (mainButton.hide.isAvailable()) mainButton.hide()
+  if (closingBehavior.disableConfirmation.isAvailable()) closingBehavior.disableConfirmation()
+  if (swipeBehavior.enableVertical.isAvailable()) swipeBehavior.enableVertical()
+
+  const colorScheme = shallowRef<'light' | 'dark' | null>(null)
+  if (themeParams.isMounted()) {
+    colorScheme.value = themeParams.isDark() ? 'dark' : 'light'
+    themeParams.isDark.sub((dark) => { colorScheme.value = dark ? 'dark' : 'light' })
+  }
+
+  if (viewport.mount.isAvailable()) {
+    try {
+      await viewport.mount({ timeout: 1000 })
+      if (viewport.bindCssVars.isAvailable() && !viewport.isCssVarsBound()) {
+        viewport.bindCssVars()
+        const stableHeight = '--tg-viewport-stable-height'
+        if (viewport.stableHeight() <= 0) document.documentElement.style.removeProperty(stableHeight)
+      }
+    } catch {
+      // Telegram can leave a viewport request unanswered. CSS keeps its fallback values.
+    }
+  }
+  if (viewport.expand.isAvailable()) viewport.expand()
+
+  let unsubscribePrimary: (() => void) | undefined
   return {
     kind: 'telegram',
     canLogout: false,
     initData: () => raw,
     ready() {
-      // Older Telegram clients may lack a method; a missing one must not block the other.
-      if (sdk.miniApp.ready.isAvailable()) sdk.miniApp.ready()
-      if (sdk.viewport.expand.isAvailable()) sdk.viewport.expand()
+      if (miniApp.ready.isAvailable()) miniApp.ready()
+    },
+    backButton: {
+      available: backButton.show.isAvailable() && backButton.onClick.isAvailable(),
+      show(onClick) {
+        if (!backButton.show.isAvailable() || !backButton.onClick.isAvailable()) return () => {}
+        const unsubscribe = backButton.onClick(onClick)
+        backButton.show()
+        return () => {
+          unsubscribe()
+          if (backButton.hide.isAvailable()) backButton.hide()
+        }
+      },
+    },
+    primaryAction: {
+      available: mainButton.setParams.isAvailable() && mainButton.onClick.isAvailable(),
+      set(action) {
+        unsubscribePrimary?.()
+        unsubscribePrimary = undefined
+        if (!mainButton.setParams.isAvailable() || !mainButton.onClick.isAvailable()) return
+        if (!action) {
+          mainButton.setParams({ isVisible: false })
+          return
+        }
+        mainButton.setParams({
+          text: action.label, isVisible: true, isEnabled: action.enabled, isLoaderVisible: action.loading ?? false,
+        })
+        if (action.enabled) unsubscribePrimary = mainButton.onClick(action.onClick)
+      },
+    },
+    haptics: {
+      impact(style) {
+        if (hapticFeedback.impactOccurred.isAvailable()) hapticFeedback.impactOccurred(style)
+      },
+      notify(kind) {
+        if (hapticFeedback.notificationOccurred.isAvailable()) hapticFeedback.notificationOccurred(kind)
+      },
+    },
+    colorScheme,
+    setChromeColors(header, background) {
+      if (miniApp.setHeaderColor.isAvailable() && miniApp.setHeaderColor.supports('rgb')) miniApp.setHeaderColor(header)
+      if (miniApp.setBgColor.isAvailable()) miniApp.setBgColor(background)
+    },
+    guardClosing(on) {
+      const confirmation = on ? closingBehavior.enableConfirmation : closingBehavior.disableConfirmation
+      const swipe = on ? swipeBehavior.disableVertical : swipeBehavior.enableVertical
+      if (confirmation.isAvailable()) confirmation()
+      if (swipe.isAvailable()) swipe()
     },
   }
 }

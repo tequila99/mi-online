@@ -19,7 +19,8 @@ export default defineBoot(({ router }) => {
     if (platform.kind === 'telegram' && to.name === 'login') return { name: 'interviews' }
     if (to.meta.public) return true
     if (await auth.restore()) {
-      void profile.refresh()
+      if (platform.kind === 'telegram' && !profile.profile) await profile.refresh()
+      else void profile.refresh()
       return true
     }
     return { name: platform.kind === 'telegram' ? 'telegram-denied' : 'login' }

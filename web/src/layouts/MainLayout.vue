@@ -4,12 +4,14 @@ import { onMounted, onUnmounted, provide, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
+import { usePlatform } from '@/composables/platform'
 import { useProfileStore } from '@/stores/profile'
 import MainMenu from '@/components/MainMenu.vue'
 import { removedResumeKey } from '@/features/cv/useResumeDeletion'
 
 const { t } = useI18n()
 const profile = useProfileStore()
+const telegram = usePlatform().kind === 'telegram'
 
 const route = useRoute()
 provide(removedResumeKey, shallowRef<string | null>(null))
@@ -26,7 +28,7 @@ onUnmounted(() => portrait.removeEventListener('change', updateFooter))
 </script>
 
 <template>
-  <q-layout view="hHh LpR fFf">
+  <q-layout view="hHh LpR fFf" :class="{ 'telegram-layout': telegram }">
     <q-header class="app-header">
       <q-toolbar class="app-toolbar">
         <q-btn

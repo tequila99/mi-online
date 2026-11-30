@@ -6,6 +6,8 @@ import { defineComponent, nextTick } from 'vue'
 import { api } from '@/api/client'
 import InterviewSetupDialog from '@/components/InterviewSetupDialog.vue'
 import InterviewsPage from '@/pages/InterviewsPage.vue'
+import { PLATFORM_KEY } from '@/composables/platform'
+import { BrowserPlatform, type Platform, type PrimaryAction } from '@/platform'
 import { i18n } from '@/i18n'
 import { useProfileStore } from '@/stores/profile'
 
@@ -78,4 +80,35 @@ it('restores the preferred duration when the profile loads, preserving later use
   await nextTick()
   expect(duration.props('modelValue')).toBe(10)
   wrapper.unmount()
+})
+
+it('replaces the list action with Start in Telegram and restores it when the dialog closes', async () => {
+  const store = useProfileStore()
+  const set = vi.fn<(action: PrimaryAction | null) => void>()
+  const platform: Platform = Object.assign(new BrowserPlatform(), {
+    kind: 'telegram', primaryAction: { available: true, set },
+  })
+  const wrapper = mount(InterviewsPage, {
+    global: {
+      plugins: [pinia, i18n], stubs,
+      provide: { [PLATFORM_KEY]: platform },
+      mocks: { $q: { screen: { lt: { sm: false } } } },
+    },
+  })
+  const current = () => set.mock.lastCall?.[0]
+  expect(wrapper.findComponent({ name: 'ListAddButton' }).exists()).toBe(false)
+  expect(current()).toMatchObject({ label: i18n.global.t('interviews.newAction'), enabled: true })
+
+  current()?.onClick()
+  await nextTick()
+  expect(current()).toMatchObject({ label: i18n.global.t('interviews.start'), enabled: true })
+  wrapper.getComponent(InterviewSetupDialog).vm.$emit('update:modelValue', false)
+  await nextTick()
+  expect(current()).toMatchObject({ label: i18n.global.t('interviews.newAction'), enabled: true })
+
+  store.profile = { ...store.profile!, quota: { ...store.quota!, allowed_max_min: 0 } }
+  await nextTick()
+  expect(current()?.enabled).toBe(false)
+  wrapper.unmount()
+  expect(current()).toBeNull()
 })

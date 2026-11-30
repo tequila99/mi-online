@@ -9,6 +9,7 @@ import ListSearch from '@/components/ListSearch.vue'
 
 import InterviewHistoryRow from '@/components/InterviewHistoryRow.vue'
 import InterviewSetupDialog from '@/components/InterviewSetupDialog.vue'
+import { usePrimaryAction } from '@/composables/usePrimaryAction'
 import { useInterviewDeletion } from '@/features/interviews/useInterviewDeletion'
 import { useProfileStore } from '@/stores/profile'
 import { resetTime } from '@/features/interviews/quota'
@@ -19,6 +20,10 @@ const profile = useProfileStore()
 
 const route = useRoute()
 const setupOpen = shallowRef(typeof route.query.cv === 'string')
+const { inline } = usePrimaryAction(() => ({
+  label: t('interviews.newAction'), enabled: profile.canCreate, onClick: () => { setupOpen.value = true },
+}))
+
 const { search, items, failed, loaded, scrollKey, load, retry, remove } = useInterviewHistory()
 const { deleting, confirmDelete } = useInterviewDeletion(remove)
 </script>
@@ -75,7 +80,7 @@ const { deleting, confirmDelete } = useInterviewDeletion(remove)
     <p v-if="profile.quota && !profile.canCreate" role="status">
       {{ t('quota.exhausted', { time: resetTime(profile.quota.resets_at) }) }}
     </p>
-    <ListAddButton v-if="profile.canCreate" :label="t('interviews.newAction')" @click="setupOpen = true" />
+    <ListAddButton v-if="inline && profile.canCreate" :label="t('interviews.newAction')" @click="setupOpen = true" />
 
     <InterviewSetupDialog v-if="setupOpen" v-model="setupOpen" />
   </q-page>

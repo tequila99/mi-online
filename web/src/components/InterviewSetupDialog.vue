@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { mdiClose, mdiFileDocumentOutline, mdiPlay } from '@mdi/js'
-import { LocalStorage, useQuasar } from 'quasar'
+import { LocalStorage } from 'quasar'
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
 import { api, type Schemas, type SessionConfig } from '@/api/client'
 import { describeError } from '@/api/errors'
+import { useHaptics, useNotify } from '@/composables/useHaptics'
+import { usePrimaryAction } from '@/composables/usePrimaryAction'
 import { useProfileStore } from '@/stores/profile'
 import { DURATION_STEP_MIN, isQuotaError, quotaMessage, resetTime } from '@/features/interviews/quota'
 import { removedResumeKey } from '@/features/cv/useResumeDeletion'
 
 const { t } = useI18n()
+const haptics = useHaptics()
 const profile = useProfileStore()
 const durationMax = computed(() => Math.max(DURATION_STEP_MIN, profile.allowedMax))
 
@@ -83,7 +86,7 @@ const languageLevelIndex = computed({
   set: (index: number) => { languageLevel.value = languageLevels[index]! },
 })
 
-const $q = useQuasar()
+const notify = useNotify()
 const router = useRouter()
 const route = useRoute()
 
@@ -95,6 +98,10 @@ const starting = ref(false)
 const scopeOptions = ref(SUGGESTED_SCOPE)
 const canStart = computed(() => scope.value.length > 0 && !starting.value && profile.canCreate)
 
+const { inline } = usePrimaryAction(() => ({
+  label: t('interviews.start'), enabled: canStart.value, loading: starting.value, onClick: start,
+}))
+
 async function loadResumes(): Promise<void> {
   loadingResumes.value = true
   try {
@@ -105,7 +112,7 @@ async function loadResumes(): Promise<void> {
       selectedCv.value = route.query.cv
     }
   } catch {
-    $q.notify({ type: 'negative', message: t('resumes.listFailed') })
+    notify({ type: 'negative', message: t('resumes.listFailed') })
   } finally {
     loadingResumes.value = false
   }
@@ -150,12 +157,13 @@ async function start(): Promise<void> {
       },
     })
     if (data) {
+      haptics.notify('success')
       await profile.refresh()
       open.value = false
       await router.push({ name: 'session', params: { id: data.session_id } })
     } else {
       if (isQuotaError(error)) {
-        $q.notify({ type: 'warning', message: quotaMessage(error) })
+        notify({ type: 'warning', message: quotaMessage(error) })
         await profile.refresh()
         return
       }
@@ -163,10 +171,10 @@ async function start(): Promise<void> {
         await loadResumes()
         if (!resumes.value.some((cv) => cv.cv_id === selectedCv.value)) selectedCv.value = null
       }
-      $q.notify({ type: 'negative', message: describeError(error, t('interviews.createFailed')) })
+      notify({ type: 'negative', message: describeError(error, t('interviews.createFailed')) })
     }
   } catch {
-    $q.notify({ type: 'negative', message: t('interviews.createRetry') })
+    notify({ type: 'negative', message: t('interviews.createRetry') })
   } finally {
     starting.value = false
   }
@@ -262,7 +270,7 @@ async function start(): Promise<void> {
         </q-select>
         <q-toggle v-model="hintsEnabled" :label="t('interviews.enableHints')" />
       </q-card-section>
-      <q-card-actions class="q-pa-md q-pt-none app-bottom-actions">
+      <q-card-actions v-if="inline" class="q-pa-md q-pt-none app-bottom-actions">
         <q-btn
           size="lg" class="full-width app-action app-mobile-wide" no-caps unelevated
           :icon="mdiPlay" :label="t('interviews.start')"

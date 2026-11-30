@@ -1,10 +1,25 @@
+import { shallowRef, type Ref } from 'vue'
+
 export type PlatformKind = 'browser' | 'telegram'
+
+export interface PrimaryAction {
+  label: string
+  enabled: boolean
+  loading?: boolean
+  onClick(): void
+}
 
 export interface Platform {
   readonly kind: PlatformKind
   readonly canLogout: boolean
   initData(): string | null
   ready(): void
+  backButton: { available: boolean; show(onClick: () => void): () => void }
+  primaryAction: { available: boolean; set(action: PrimaryAction | null): void }
+  haptics: { impact(style: 'light' | 'medium'): void; notify(kind: 'success' | 'error' | 'warning'): void }
+  colorScheme: Readonly<Ref<'light' | 'dark' | null>>
+  setChromeColors(header: string, background: string): void
+  guardClosing(on: boolean): void
 }
 
 export class BrowserPlatform implements Platform {
@@ -12,6 +27,12 @@ export class BrowserPlatform implements Platform {
   readonly canLogout = true
   initData(): null { return null }
   ready(): void {}
+  readonly backButton = { available: false, show: () => () => {} }
+  readonly primaryAction = { available: false, set() {} }
+  readonly haptics = { impact() {}, notify() {} }
+  readonly colorScheme = shallowRef(null)
+  setChromeColors(): void {}
+  guardClosing(): void {}
 }
 
 export function hasTelegramLaunch(): boolean {

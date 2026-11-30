@@ -3,11 +3,13 @@ import { inject, shallowRef, type InjectionKey, type ShallowRef } from 'vue'
 
 import { i18n } from '@/i18n'
 import { api, type Schemas } from '@/api/client'
+import { useNotify } from '@/composables/useHaptics'
 
 export const removedResumeKey: InjectionKey<ShallowRef<string | null>> = Symbol('removed resume')
 
 export function useResumeDeletion(onDeleted: (id: string) => void) {
   const quasar = useQuasar()
+  const notify = useNotify()
   const removedResume = inject(removedResumeKey)
   const deleting = shallowRef<string | null>(null)
 
@@ -34,7 +36,7 @@ export function useResumeDeletion(onDeleted: (id: string) => void) {
       if (removedResume) removedResume.value = id
       onDeleted(id)
     } catch {
-      quasar.notify({ type: 'negative', message: i18n.global.t('resumes.deleteFailed') })
+      notify({ type: 'negative', message: i18n.global.t('resumes.deleteFailed') })
     } finally {
       deleting.value = null
     }
