@@ -1,24 +1,46 @@
-/**
- * Runtime environment adapter (ADR-001 R10).
- * The app core talks to this interface only; Telegram Mini App support plugs in here (stage 3).
- */
 export type PlatformKind = 'browser' | 'telegram'
 
 export interface Platform {
   readonly kind: PlatformKind
-  /** Signal that the UI is ready (Mini App: expand + ready). */
+  readonly canLogout: boolean
+  initData(): string | null
   ready(): void
 }
 
 export class BrowserPlatform implements Platform {
   readonly kind = 'browser' as const
+  readonly canLogout = true
+  initData(): null { return null }
   ready(): void {}
 }
 
-/**
- * Detects the environment. Stage 3 adds a TelegramPlatform chosen when
- * `window.Telegram.WebApp.initData` is present; until then every host gets the browser adapter.
- */
-export function detectPlatform(): Platform {
-  return new BrowserPlatform()
+export function hasTelegramLaunch(): boolean {
+  try {
+    return /tgWebAppData=/.test(window.location.hash)
+      || performance.getEntriesByType('navigation').some((entry) => /tgWebAppData=/.test(entry.name))
+      || sessionStorage.getItem('tapps/launchParams') !== null
+  } catch { return /tgWebAppData=/.test(window.location.hash) }
+}
+
+export let platform: Platform = new BrowserPlatform()
+export let telegramLaunchFailed = false
+
+export async function createPlatform(): Promise<Platform> {
+  if (!hasTelegramLaunch()) return new BrowserPlatform()
+  try {
+    const { createTelegramPlatform } = await import('./telegram')
+    return await createTelegramPlatform()
+  } catch {
+    telegramLaunchFailed = true
+    return new BrowserPlatform()
+  }
+}
+
+export function detectPlatform(): Platform { return platform }
+export function setPlatform(value: Platform): void { platform = value }
+
+let initialization: Promise<Platform> | undefined
+export function initializePlatform(): Promise<Platform> {
+  initialization ??= createPlatform().then((value) => { setPlatform(value); return value })
+  return initialization
 }

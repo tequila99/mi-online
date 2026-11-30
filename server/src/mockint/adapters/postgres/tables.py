@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -249,3 +250,16 @@ class AuthSessionRow(Base):
     )
     refresh_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class TelegramIdentityRow(Base):
+    __tablename__ = "telegram_identity"
+
+    telegram_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("user.id", ondelete="CASCADE"), unique=True
+    )
+    username: Mapped[str | None] = mapped_column(String(32))
+    language_code: Mapped[str | None] = mapped_column(String(35))
+    created_at: Mapped[datetime] = _ts()
+    last_login_at: Mapped[datetime] = _ts()

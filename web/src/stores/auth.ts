@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
+import { platform } from '@/platform'
+import { telegramToken } from '@/api/telegram-session'
 import { i18n } from '@/i18n'
 import { useProfileStore } from '@/stores/profile'
 import { authRequest, refreshSession, revokeSession } from '@/api/auth'
@@ -15,6 +17,14 @@ export const useAuthStore = defineStore('auth', () => {
   const diagnostics = ref(false)
 
   async function restore(): Promise<boolean> {
+    if (platform.kind === 'telegram') {
+      try {
+        await telegramToken()
+        authenticated.value = true
+        diagnostics.value = false
+      } catch { authenticated.value = false }
+      return authenticated.value
+    }
     if (!authenticated.value) {
       try {
         const response = await authRequest('session')
@@ -36,6 +46,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout(): Promise<void> {
+    if (!platform.canLogout) return
     const response = await revokeSession()
     if (!response.ok) throw new Error(i18n.global.t('auth.logoutFailed'))
     useProfileStore().clear()

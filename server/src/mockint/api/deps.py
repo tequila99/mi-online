@@ -22,7 +22,7 @@ from mockint.ports import (
     TurnRepository,
     UserRepository,
 )
-from mockint.ports.auth import AuthRejected, AuthService
+from mockint.ports.auth import AuthRejected, AuthService, TelegramAuthService
 
 ACCESS_COOKIE = "mockint_access"
 
@@ -48,6 +48,9 @@ class Services:
     api_key: str = ""
     allow_unauthenticated: bool = False
     auth: AuthService | None = None
+    telegram_auth: TelegramAuthService | None = None
+    telegram_bot_tokens: tuple[str, ...] = ()
+    telegram_max_age_s: int = 86400
     admin_emails: frozenset[str] = frozenset()
     synthesize_wording: Callable[[str, InterviewerVoice | None], Awaitable[bytes]] | None = None
 
@@ -72,6 +75,15 @@ async def require_principal(
     authorization: Annotated[str | None, Header()] = None,
 ) -> Principal:
     """Resolve the authenticated account or the legacy API integration owner."""
+    if "x-mockint-token" in request.headers:
+        if services.auth is None:
+            raise HTTPException(401, "Authentication required")
+        try:
+            return Principal(
+                await services.auth.authenticate(request.headers["x-mockint-token"]), "telegram"
+            )
+        except AuthRejected as exc:
+            raise HTTPException(401, "Authentication required") from exc
     if services.auth is not None and not (x_api_key or authorization):
         if (
             request.method not in {"GET", "HEAD", "OPTIONS"}
@@ -122,7 +134,7 @@ async def is_admin(request: Request, services: Services) -> UUID | None:
 
     The shared API key and local open mode never grant it: there is no identity behind them.
     """
-    if services.auth is None or not services.admin_emails:
+    if "x-mockint-token" in request.headers or services.auth is None or not services.admin_emails:
         return None
     try:
         user = await services.auth.authenticate(request.cookies.get(ACCESS_COOKIE, ""))

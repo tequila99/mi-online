@@ -5,15 +5,21 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx2
-import jwt
 from anyio import CapacityLimiter, to_thread
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from mockint.adapters.postgres.jwt_tokens import JwtCodec
 from mockint.adapters.postgres.repositories import Factory
-from mockint.adapters.postgres.tables import FREE_TIER_ID, AuthAccountRow, AuthSessionRow, UserRow
+from mockint.adapters.postgres.tables import (
+    FREE_TIER_ID,
+    AuthAccountRow,
+    AuthSessionRow,
+    TelegramIdentityRow,
+    UserRow,
+)
 from mockint.ports.auth import (
     ACCESS_TTL,
     REFRESH_TTL,
@@ -62,7 +68,7 @@ class PostgresAuth:
         self.origin = origin.rstrip("/")
         self.secure_cookies = parsed.scheme == "https"
         self._db = db
-        self._secret = secret
+        self._codec = JwtCodec(secret)
         self._mail_key = mail_key
         self._sender = sender
         self._allowed = allowed_emails
@@ -71,25 +77,10 @@ class PostgresAuth:
         self._dummy_hash = self._hasher.hash(str(uuid4()))
 
     def _encode(self, kind: str, user: UUID, nonce: UUID, expires: datetime) -> str:
-        return jwt.encode(
-            {"iss": ISSUER, "aud": kind, "sub": str(user), "jti": str(nonce), "exp": expires},
-            self._secret,
-            algorithm="HS256",
-        )
+        return self._codec.encode(kind, user, nonce, expires)
 
     def _decode(self, token: str, kind: str) -> tuple[UUID, UUID]:
-        try:
-            claims = jwt.decode(
-                token,
-                self._secret,
-                algorithms=["HS256"],
-                audience=kind,
-                issuer=ISSUER,
-                options={"require": ["sub", "jti", "exp", "iss", "aud"]},
-            )
-            return UUID(claims["sub"]), UUID(claims["jti"])
-        except (jwt.InvalidTokenError, ValueError, TypeError) as exc:
-            raise AuthRejected from exc
+        return self._codec.decode(token, kind)
 
     def _check_allowed(self, email: str) -> None:
         if email.casefold() not in self._allowed:
@@ -299,10 +290,13 @@ class PostgresAuth:
                         AuthSessionRow.refresh_id == previous,
                         AuthSessionRow.expires_at > now,
                         # An email removed from the list loses its session at the next refresh.
-                        AuthSessionRow.user_id.in_(
-                            select(AuthAccountRow.user_id).where(
-                                AuthAccountRow.email.in_(self._allowed)
-                            )
+                        or_(
+                            AuthSessionRow.user_id.in_(
+                                select(AuthAccountRow.user_id).where(
+                                    AuthAccountRow.email.in_(self._allowed)
+                                )
+                            ),
+                            AuthSessionRow.user_id.in_(select(TelegramIdentityRow.user_id)),
                         ),
                     )
                     .values(refresh_id=refresh_id)

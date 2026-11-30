@@ -17,6 +17,7 @@ from mockint.adapters.postgres.repositories import (
     PostgresTurnRepository,
     PostgresUserRepository,
 )
+from mockint.adapters.postgres.telegram_auth import PostgresTelegramAuth
 from mockint.adapters.pypdf_text import PypdfTextExtractor
 from mockint.api.app import build_app
 from mockint.api.deps import Services
@@ -93,6 +94,11 @@ def build_services(settings: Settings) -> Services:
         api_key=settings.api_key.get_secret_value(),
         allow_unauthenticated=settings.allow_unauthenticated,
         auth=auth,
+        telegram_auth=PostgresTelegramAuth(db, jwt_secret, settings.allowed_username_set)
+        if jwt_secret and settings.bot_token_list
+        else None,
+        telegram_bot_tokens=tuple(settings.bot_token_list),
+        telegram_max_age_s=settings.telegram_init_data_max_age_s,
         admin_emails=settings.admin_email_set,
         synthesize_wording=GroqWordingSynthesizer(
             groq_client(settings, timeout=45.0),

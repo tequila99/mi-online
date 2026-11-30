@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
@@ -39,4 +40,23 @@ class AuthService(Protocol):
     async def authenticate(self, token: str) -> UUID: ...
     async def confirmed_email(self, user: UUID) -> str | None:
         """The email of a confirmed account, or ``None`` for an unknown or unconfirmed one."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class TelegramLaunch:
+    telegram_id: int
+    username: str | None
+    language_code: str | None
+    auth_date: int
+    bot_index: int
+
+
+class TelegramNotAllowed(Exception):
+    pass
+
+
+class TelegramAuthService(Protocol):
+    async def login(self, launch: TelegramLaunch) -> tuple[str, UUID]:
+        """An access JWT backed by a fresh ``auth_session`` and the linked user id."""
         ...

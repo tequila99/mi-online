@@ -32,6 +32,26 @@ class Settings(BaseSettings):
     # Emails that may download interview diagnostics; read at startup, empty disables the privilege.
     admin_emails: str = ""
 
+    telegram_bot_tokens: SecretStr = SecretStr("")
+    telegram_allowed_usernames: str = ""
+    telegram_init_data_max_age_s: int = Field(default=86400, gt=0)
+
+    @property
+    def bot_token_list(self) -> list[str]:
+        return [
+            token.strip()
+            for token in self.telegram_bot_tokens.get_secret_value().split(",")
+            if token.strip()
+        ]
+
+    @property
+    def allowed_username_set(self) -> frozenset[str]:
+        return frozenset(
+            name.strip().removeprefix("@").casefold()
+            for name in self.telegram_allowed_usernames.split(",")
+            if name.strip().removeprefix("@")
+        )
+
     cv_parser_model: str = "openai/gpt-oss-20b"
     # Fictional company, role and interviewer name for an interview without a manual title.
     scenario_model: str = "openai/gpt-oss-20b"

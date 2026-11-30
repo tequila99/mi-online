@@ -1,4 +1,12 @@
 export default {
+  telegram: {
+    title: 'Telegram sign in',
+    denied: 'Access to the application is denied.',
+    restart: 'Restart the application from the bot.',
+    open: 'Open the application from Telegram.',
+    unavailable: 'Sign in is temporarily unavailable. Try again later.',
+    rateLimit: 'Too many attempts. Try again later.',
+  },
   quota: {
     loadFailed: 'Could not update your allowance. Please retry.',
     remaining: 'Remaining today: {count} min',

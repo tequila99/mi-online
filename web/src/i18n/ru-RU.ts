@@ -1,6 +1,14 @@
 import type { MessageSchema } from './index'
 
 export default {
+  telegram: {
+    title: 'Вход через Telegram',
+    denied: 'Доступ к приложению закрыт.',
+    restart: 'Перезапустите приложение из бота.',
+    open: 'Откройте приложение из Telegram.',
+    unavailable: 'Вход временно недоступен. Попробуйте позже.',
+    rateLimit: 'Слишком много попыток, попробуйте позже.',
+  },
   quota: {
     loadFailed: 'Не удалось обновить лимит. Повторите попытку.',
     remaining: 'Осталось сегодня: {count} мин',

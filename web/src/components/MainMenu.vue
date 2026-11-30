@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 import { api, type CVUploaded, type Schemas } from '@/api/client'
 import CvUploadDialog from '@/components/CvUploadDialog.vue'
 import { useResumeDeletion } from '@/features/cv/useResumeDeletion'
+import { platform } from '@/platform'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -140,7 +141,7 @@ async function logout(): Promise<void> {
           <q-toggle :model-value="quasar.dark.isActive" :aria-label="t('common.darkMode')" @update:model-value="setDark" />
         </q-item-section>
       </q-item>
-      <q-item clickable @click="logout">
+      <q-item v-if="platform.canLogout" clickable @click="logout">
         <q-item-section avatar><q-icon :name="mdiLogout" /></q-item-section>
         <q-item-section>{{ t('common.logout') }}</q-item-section>
       </q-item>
