@@ -706,6 +706,9 @@ async def test_account_quota_profile_and_launch(env: Env) -> None:
         assert short.status_code == 201
         short_token = f"/api/sessions/{short.json()['session_id']}/token"
         assert (await http.post(short_token)).status_code == 200
+        assert (
+            await http.post(f"/api/sessions/{first.json()['session_id']}/token")
+        ).status_code == 429
         denied = await http.post("/api/sessions", json={"config": config})
         assert denied.status_code == 429
         assert denied.json()["remaining_today_min"] == 0

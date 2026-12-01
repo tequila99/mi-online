@@ -64,6 +64,8 @@ export async function createTelegramPlatform(): Promise<Platform> {
   let colorSent = false
   const buttonColor = () => {
     colorSent = true
+    // Without a theme color the shift still needs some base, so the default Telegram blue is
+    // sent on purpose: skipping it would leave the label unredrawn. Telegram keeps this color.
     const base = themeParams.buttonColor() ?? '#2481cc'
     return (nudged ? nudgeColor(base) : base) as `#${string}`
   }
