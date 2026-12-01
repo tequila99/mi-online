@@ -1,6 +1,7 @@
 import { useInterval } from 'quasar'
 import {
   ConnectionState,
+  isBrowserSupported,
   ParticipantKind,
   Room,
   RoomEvent,
@@ -235,10 +236,16 @@ export function useLiveSession(sessionId: () => string) {
         void meterContext.resume().catch(() => undefined)
       } catch { /* Audio analysis is optional on unsupported browsers. */ }
     }
-    phase.value = 'connecting'
     error.value = ''
     fallback.value = null
     needsAudioUnlock.value = false
+    // Some Telegram desktop webviews ship without WebRTC: hand off to the browser right away.
+    if (platform.kind === 'telegram' && !isBrowserSupported()) {
+      fallback.value = 'device-error'
+      phase.value = 'idle'
+      return
+    }
+    phase.value = 'connecting'
     if (platform.kind === 'telegram') {
       const result = meterContext ? await preflight(meterContext) : 'playback-blocked'
       if (disposed) return

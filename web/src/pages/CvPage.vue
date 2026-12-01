@@ -182,7 +182,7 @@ async function download(): Promise<void> {
     <q-spinner v-if="loading" :aria-label="t('resumes.loading')" />
     <q-banner v-else-if="error" class="bg-negative text-white" rounded>{{ error }}</q-banner>
     <template v-else-if="cv">
-      <div class="cv-header q-mb-md">
+      <div class="cv-header q-mb-md" :class="{ 'cv-header--back': inlineBack }">
         <q-btn
           v-if="inlineBack" flat round dense :icon="mdiArrowLeft" :to="{ name: 'resumes' }"
           :aria-label="t('resumes.back')"
@@ -273,9 +273,12 @@ async function download(): Promise<void> {
 <style scoped>
 .cv-header {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 8px;
+}
+.cv-header--back {
+  grid-template-columns: 34px minmax(0, 1fr);
 }
 
 .cv-title-row {
