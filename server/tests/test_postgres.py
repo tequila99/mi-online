@@ -212,3 +212,171 @@ async def test_level_history_filters(factory: async_sessionmaker[AsyncSession]) 
     only = await repo.list_for_user(USER, kind="language")
     assert [e.value for e in only] == ["B2"]
     assert await repo.list_for_user(OTHER) == []
+
+
+async def test_quota_reservation_race_and_soft_delete(
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    import asyncio
+    from datetime import timedelta
+
+    from mockint.domain.quota import QuotaExceeded, day_bounds, snapshot
+
+    repo = PostgresSessionRepository(factory)
+    tier = (await PostgresUserRepository(factory).profile(USER)).tier
+    config = CONFIG.model_copy(update={"duration_min": 10})
+    first, second = await repo.create(USER, config), await repo.create(USER, config)
+    assert await repo.list_for_quota(USER, *day_bounds(utc_now())) == []
+    results = await asyncio.gather(
+        repo.reserve(USER, first.id, tier),
+        repo.reserve(USER, second.id, tier),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(r, QuotaExceeded) for r in results) == 1
+    winner = first if not isinstance(results[0], Exception) else second
+    repeated = await repo.reserve(USER, winner.id, tier)
+    assert repeated
+    assert repeated.reserved_at
+    await repo.set_status(USER, winner.id, SessionStatus.ACTIVE)
+    active = await repo.get(USER, winner.id)
+    assert active
+    assert active.started_at
+    ended = active.started_at + timedelta(minutes=2)
+    await repo.set_status(USER, winner.id, SessionStatus.INTERRUPTED, ended_at=ended)
+    assert await repo.delete(USER, winner.id)
+    now = utc_now()
+    quota = snapshot(tier, await repo.list_for_quota(USER, *day_bounds(now)), now)
+    assert quota.used_today_min == 2
+    assert quota.allowed_max_min == 5
+    assert await repo.reserve(OTHER, second.id, tier) is None
+
+
+async def _move_reservation(
+    factory: async_sessionmaker[AsyncSession], session_id: uuid.UUID, reserved_at: object
+) -> None:
+    from sqlalchemy import text
+
+    async with factory.begin() as db:
+        await db.execute(
+            text("UPDATE session SET reserved_at = :at WHERE id = :id"),
+            {"at": reserved_at, "id": session_id},
+        )
+
+
+async def test_unused_reservation_is_released_and_a_started_one_is_kept(
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from datetime import timedelta
+
+    repo = PostgresSessionRepository(factory)
+    tier = (await PostgresUserRepository(factory).profile(USER)).tier
+    config = CONFIG.model_copy(update={"duration_min": 10})
+    unused, started = await repo.create(USER, config), await repo.create(USER, config)
+    assert await repo.reserve(USER, unused.id, tier)
+    long_ago = utc_now() - timedelta(hours=2)
+    await _move_reservation(factory, unused.id, long_ago)
+
+    assert await repo.release_stale_reservations(utc_now() - timedelta(hours=1)) == 1
+    released = await repo.get(USER, unused.id)
+    assert released
+    assert released.reserved_at is None
+    # The freed minutes let another interview start; the started one stays counted.
+    assert await repo.reserve(USER, started.id, tier)
+    await repo.set_status(USER, started.id, SessionStatus.ACTIVE)
+    await _move_reservation(factory, started.id, long_ago)
+    assert await repo.release_stale_reservations(utc_now()) == 0
+
+
+async def test_reissued_token_extends_the_reservation_within_the_day(
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from datetime import timedelta
+
+    from mockint.domain.quota import day_bounds
+
+    repo = PostgresSessionRepository(factory)
+    tier = (await PostgresUserRepository(factory).profile(USER)).tier
+    record = await repo.create(USER, CONFIG.model_copy(update={"duration_min": 10}))
+    assert await repo.reserve(USER, record.id, tier)
+    earlier = max(day_bounds(utc_now())[0], utc_now() - timedelta(minutes=30))
+    await _move_reservation(factory, record.id, earlier)
+
+    # The quota is used up by this very session, yet a repeated token is not refused.
+    again = await repo.reserve(USER, record.id, tier)
+    assert again
+    assert again.reserved_at
+    assert again.reserved_at > earlier
+
+
+async def test_reservation_from_an_earlier_day_is_checked_again(
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from datetime import timedelta
+
+    from mockint.domain.quota import QuotaExceeded
+
+    repo = PostgresSessionRepository(factory)
+    tier = (await PostgresUserRepository(factory).profile(USER)).tier
+    config = CONFIG.model_copy(update={"duration_min": 10})
+    yesterday, today = await repo.create(USER, config), await repo.create(USER, config)
+    assert await repo.reserve(USER, yesterday.id, tier)
+    await _move_reservation(factory, yesterday.id, utc_now() - timedelta(days=1))
+    assert await repo.reserve(USER, today.id, tier)
+
+    with pytest.raises(QuotaExceeded):
+        await repo.reserve(USER, yesterday.id, tier)
+    assert await repo.reserve(USER, yesterday.id, None)
+
+
+async def test_start_counts_a_session_whose_reservation_was_released(
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    repo = PostgresSessionRepository(factory)
+    record = await repo.create(USER, CONFIG)
+    await repo.set_status(USER, record.id, SessionStatus.ACTIVE)
+    active = await repo.get(USER, record.id)
+    assert active
+    assert active.reserved_at == active.started_at
+
+
+def test_tier_migration_backfills_existing_users_and_sessions(migrated_url: str) -> None:
+    import json
+
+    from sqlalchemy import text
+
+    cfg = alembic_config(migrated_url)
+    command.downgrade(cfg, "0007")
+    engine = create_engine(migrated_url)
+    uid, sid = uuid.uuid4(), uuid.uuid4()
+    try:
+        with engine.begin() as conn:
+            conn.execute(text('INSERT INTO "user" (id) VALUES (:id)'), {"id": uid})
+            conn.execute(
+                text(
+                    "INSERT INTO session (id, user_id, config, status, started_at) "
+                    "VALUES (:id, :uid, CAST(:config AS jsonb), 'active', now())"
+                ),
+                {"id": sid, "uid": uid, "config": json.dumps(CONFIG.model_dump())},
+            )
+        command.upgrade(cfg, "head")
+        with engine.connect() as conn:
+            assert (
+                conn.execute(
+                    text(
+                        'SELECT tier.code FROM "user" JOIN tier ON tier.id = "user".tier_id '
+                        'WHERE "user".id=:id'
+                    ),
+                    {"id": uid},
+                ).scalar_one()
+                == "free"
+            )
+            assert (
+                conn.execute(
+                    text("SELECT reserved_at = started_at FROM session WHERE id=:id"), {"id": sid}
+                ).scalar_one()
+                is True
+            )
+        command.downgrade(cfg, "0007")
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()

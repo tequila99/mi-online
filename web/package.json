@@ -16,6 +16,9 @@
   "dependencies": {
     "@fontsource-variable/golos-text": "^5.3.0",
     "@fontsource-variable/onest": "^5.3.1",
+    "@tma.js/bridge": "^2.3.3",
+    "@tma.js/sdk": "^3.3.0",
+    "@tma.js/sdk-vue": "^1.0.23",
     "livekit-client": "^2.24.1",
     "openapi-fetch": "^0.17.0",
     "pinia": "^4.1.0",
@@ -33,6 +36,7 @@
     "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",
     "autoprefixer": "^10.6.2",
+    "eruda": "^3.4.3",
     "eslint": "^10.15.0",
     "eslint-plugin-vue": "^10.12.1",
     "jiti": "^2.7.0",

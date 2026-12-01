@@ -1,0 +1,105 @@
+import { shallowRef } from 'vue'
+
+import type { Platform } from '.'
+
+// Enable only if the Android device check finds the WebView file picker broken.
+export const TELEGRAM_FILE_PICKER_BROKEN = false
+
+export async function createTelegramPlatform(): Promise<Platform> {
+  const sdk = await import('@tma.js/sdk-vue')
+  sdk.init()
+  const raw = sdk.retrieveRawInitData()
+  if (!raw) throw new Error('Missing Telegram launch data')
+  if (import.meta.env.VITE_TELEGRAM_DEBUG === true || new URLSearchParams(location.search).get('debug') === '1') {
+    const { default: eruda } = await import('eruda')
+    eruda.init()
+  }
+
+  const { backButton, mainButton, miniApp, themeParams, viewport, hapticFeedback, closingBehavior, swipeBehavior } = sdk
+  for (const feature of [themeParams, miniApp, backButton, mainButton, closingBehavior, swipeBehavior]) {
+    if (feature.mount.isAvailable()) feature.mount()
+  }
+  if (backButton.hide.isAvailable()) backButton.hide()
+  if (mainButton.hide.isAvailable()) mainButton.hide()
+  if (closingBehavior.disableConfirmation.isAvailable()) closingBehavior.disableConfirmation()
+  if (swipeBehavior.enableVertical.isAvailable()) swipeBehavior.enableVertical()
+
+  const colorScheme = shallowRef<'light' | 'dark' | null>(null)
+  if (themeParams.isMounted()) {
+    colorScheme.value = themeParams.isDark() ? 'dark' : 'light'
+    themeParams.isDark.sub((dark) => { colorScheme.value = dark ? 'dark' : 'light' })
+  }
+
+  if (viewport.mount.isAvailable()) {
+    try {
+      await viewport.mount({ timeout: 1000 })
+      if (viewport.bindCssVars.isAvailable() && !viewport.isCssVarsBound()) {
+        viewport.bindCssVars()
+        const stableHeight = '--tg-viewport-stable-height'
+        if (viewport.stableHeight() <= 0) document.documentElement.style.removeProperty(stableHeight)
+      }
+    } catch {
+      // Telegram can leave a viewport request unanswered. CSS keeps its fallback values.
+    }
+  }
+  if (viewport.expand.isAvailable()) viewport.expand()
+
+  let unsubscribePrimary: (() => void) | undefined
+  return {
+    kind: 'telegram',
+    isIOS: sdk.retrieveLaunchParams().tgWebAppPlatform === 'ios',
+    openExternal(url) { sdk.openLink(url) },
+    canLogout: false,
+    initData: () => raw,
+    ready() {
+      if (miniApp.ready.isAvailable()) miniApp.ready()
+    },
+    backButton: {
+      available: backButton.show.isAvailable() && backButton.onClick.isAvailable(),
+      show(onClick) {
+        if (!backButton.show.isAvailable() || !backButton.onClick.isAvailable()) return () => {}
+        const unsubscribe = backButton.onClick(onClick)
+        backButton.show()
+        return () => {
+          unsubscribe()
+          if (backButton.hide.isAvailable()) backButton.hide()
+        }
+      },
+    },
+    primaryAction: {
+      available: mainButton.setParams.isAvailable() && mainButton.onClick.isAvailable(),
+      set(action) {
+        unsubscribePrimary?.()
+        unsubscribePrimary = undefined
+        if (!mainButton.setParams.isAvailable() || !mainButton.onClick.isAvailable()) return
+        if (!action) {
+          mainButton.setParams({ isVisible: false })
+          return
+        }
+        mainButton.setParams({
+          text: action.label, isVisible: true, isEnabled: action.enabled, isLoaderVisible: action.loading ?? false,
+        })
+        if (action.enabled) unsubscribePrimary = mainButton.onClick(action.onClick)
+      },
+    },
+    haptics: {
+      impact(style) {
+        if (hapticFeedback.impactOccurred.isAvailable()) hapticFeedback.impactOccurred(style)
+      },
+      notify(kind) {
+        if (hapticFeedback.notificationOccurred.isAvailable()) hapticFeedback.notificationOccurred(kind)
+      },
+    },
+    colorScheme,
+    setChromeColors(header, background) {
+      if (miniApp.setHeaderColor.isAvailable() && miniApp.setHeaderColor.supports('rgb')) miniApp.setHeaderColor(header)
+      if (miniApp.setBgColor.isAvailable()) miniApp.setBgColor(background)
+    },
+    guardClosing(on) {
+      const confirmation = on ? closingBehavior.enableConfirmation : closingBehavior.disableConfirmation
+      const swipe = on ? swipeBehavior.disableVertical : swipeBehavior.enableVertical
+      if (confirmation.isAvailable()) confirmation()
+      if (swipe.isAvailable()) swipe()
+    },
+  }
+}

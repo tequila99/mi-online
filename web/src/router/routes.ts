@@ -2,11 +2,15 @@ import type { RouteRecordRaw } from 'vue-router'
 
 declare module 'vue-router' {
   interface RouteMeta {
+    parent?: 'interviews' | 'resumes'
     title?: 'navigation.interviews' | 'navigation.resumes' | 'navigation.report' | 'navigation.settings'
   }
 }
 
 export const routes: RouteRecordRaw[] = [
+  { path: '/ticket', name: 'ticket', meta: { public: true }, component: () => import('@/pages/TicketPage.vue') },
+  { path: '/telegram-denied', name: 'telegram-denied', meta: { public: true }, component: () => import('@/pages/TelegramDeniedPage.vue') },
+  ...(import.meta.env.VITE_TELEGRAM_DEBUG === true ? [{ path: '/dev/media', name: 'dev-media', meta: { public: true }, component: () => import('@/pages/DevMediaPage.vue') }] : []),
   {
     path: '/login',
     name: 'login',
@@ -50,7 +54,7 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'cv/:id',
         name: 'cv',
-        meta: { title: 'navigation.resumes' },
+        meta: { title: 'navigation.resumes', parent: 'resumes' },
         component: () => import('@/pages/CvPage.vue'),
         props: true,
       },
@@ -64,7 +68,7 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'reports/:id',
         name: 'report',
-        meta: { title: 'navigation.report' },
+        meta: { title: 'navigation.report', parent: 'interviews' },
         component: () => import('@/pages/ReportPage.vue'),
         props: true,
       },

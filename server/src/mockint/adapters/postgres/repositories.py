@@ -29,6 +29,7 @@ from sqlalchemy.sql.selectable import Exists
 
 from mockint.adapters.postgres import tables as t
 from mockint.domain.common import utc_now
+from mockint.domain.quota import TierLimit, UserProfile, check_duration, day_bounds, snapshot
 from mockint.domain.records import (
     CVRecord,
     InterviewHistoryRecord,
@@ -54,9 +55,34 @@ class PostgresUserRepository:
 
     async def ensure(self, user_id: UUID) -> UserRecord:
         async with self._factory.begin() as db:
-            await db.execute(insert(t.UserRow).values(id=user_id).on_conflict_do_nothing())
+            await db.execute(
+                insert(t.UserRow)
+                .values(id=user_id, tier_id=t.FREE_TIER_ID)
+                .on_conflict_do_nothing()
+            )
             row = await db.get_one(t.UserRow, user_id)
             return UserRecord(id=row.id, created_at=row.created_at)
+
+    async def profile(self, user_id: UUID) -> UserProfile:
+        async with self._factory() as db:
+            user = await db.get_one(t.UserRow, user_id)
+            tier = await db.get_one(t.TierRow, user.tier_id)
+            return UserProfile.model_validate(
+                {
+                    "language": user.language,
+                    "tier": {
+                        "code": tier.code,
+                        "name": tier.name,
+                        "daily_minutes": tier.daily_minutes,
+                        "max_session_minutes": tier.max_session_minutes,
+                    },
+                }
+            )
+
+    async def set_language(self, user_id: UUID, language: str) -> None:
+        async with self._factory.begin() as db:
+            user = await db.get_one(t.UserRow, user_id)
+            user.language = language
 
 
 class PostgresCVRepository:
@@ -173,6 +199,66 @@ class PostgresSessionRepository:
             await _deactivate_jobs(db, user_id, session_id, now)
             return True
 
+    async def list_for_quota(
+        self, user_id: UUID, since: datetime, until: datetime
+    ) -> list[SessionRecord]:
+        async with self._factory() as db:
+            rows = await db.scalars(
+                select(t.SessionRow).where(
+                    t.SessionRow.user_id == user_id,
+                    t.SessionRow.reserved_at >= since,
+                    t.SessionRow.reserved_at < until,
+                )
+            )
+            return [_session(row) for row in rows]
+
+    async def reserve(
+        self, user_id: UUID, session_id: UUID, limit: TierLimit | None
+    ) -> SessionRecord | None:
+        async with self._factory.begin() as db:
+            # key_share=True without read=True compiles to FOR NO KEY UPDATE.
+            await db.scalar(
+                select(t.UserRow).where(t.UserRow.id == user_id).with_for_update(key_share=True)
+            )
+            row = await _owned(db, t.SessionRow, user_id, session_id, for_update=True)
+            if row is None:
+                return None
+            # Active: reconnecting to a running interview; closed: the service rejects it.
+            if row.status != SessionStatus.CREATED:
+                return _session(row)
+            now = utc_now()
+            start, end = day_bounds(now)
+            # A reservation from an earlier day is checked again, so it cannot be carried over.
+            if (row.reserved_at is None or row.reserved_at < start) and limit is not None:
+                rows = await db.scalars(
+                    select(t.SessionRow).where(
+                        t.SessionRow.user_id == user_id,
+                        t.SessionRow.reserved_at >= start,
+                        t.SessionRow.reserved_at < end,
+                    )
+                )
+                check_duration(
+                    snapshot(limit, [_session(r) for r in rows], now),
+                    row.config["duration_min"],
+                )
+            # Every token moves the reservation forward: it never expires under a live token.
+            row.reserved_at = now
+            return _session(row)
+
+    async def release_stale_reservations(self, reserved_before: datetime) -> int:
+        async with self._factory.begin() as db:
+            released = await db.scalars(
+                update(t.SessionRow)
+                .where(
+                    t.SessionRow.status == SessionStatus.CREATED,
+                    t.SessionRow.started_at.is_(None),
+                    t.SessionRow.reserved_at < reserved_before,
+                )
+                .values(reserved_at=None)
+                .returning(t.SessionRow.id)
+            )
+            return len(released.all())
+
     async def get_for_agent(self, session_id: UUID) -> SessionRecord | None:
         async with self._factory() as session:
             row = await session.get(t.SessionRow, session_id)
@@ -280,6 +366,7 @@ class PostgresSessionRepository:
         status: SessionStatus,
         *,
         end_reason: str | None = None,
+        ended_at: datetime | None = None,
     ) -> SessionRecord | None:
         async with self._factory.begin() as db:
             row = await _owned(db, t.SessionRow, user_id, session_id, for_update=True)
@@ -289,8 +376,10 @@ class PostgresSessionRepository:
             row.status = status
             if status is SessionStatus.ACTIVE and row.started_at is None:
                 row.started_at = now
+                # A started interview is always counted, even if its reservation was released.
+                row.reserved_at = row.reserved_at or now
             if status in (SessionStatus.COMPLETED, SessionStatus.INTERRUPTED):
-                row.ended_at = now
+                row.ended_at = ended_at if ended_at is not None else now
                 row.end_reason = end_reason
             return _session(row)
 

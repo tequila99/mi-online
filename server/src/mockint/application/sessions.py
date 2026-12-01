@@ -7,8 +7,10 @@ from mockint.application.interview_assistant import (
 )
 from mockint.application.session_naming import room_name
 from mockint.application.voices import pick_voice
+from mockint.domain.common import utc_now
 from mockint.domain.cv import CVProfile
 from mockint.domain.events import AgentTurnEvent, StoredEvent, UserTurnEvent
+from mockint.domain.quota import QuotaSnapshot, TierLimit, check_duration, day_bounds, snapshot
 from mockint.domain.records import SessionRecord, SessionStatus
 from mockint.domain.session import InterviewMode, SessionConfig
 from mockint.ports import CVRepository, SessionEventLog, SessionRepository, TokenIssuer
@@ -37,9 +39,16 @@ class SessionService:
         self._assistant = assistant
 
     async def create(
-        self, user_id: UUID, config: SessionConfig, cv_id: UUID | None
+        self,
+        user_id: UUID,
+        config: SessionConfig,
+        cv_id: UUID | None,
+        *,
+        limit: TierLimit | None,
     ) -> SessionRecord:
         """Freeze the config as a snapshot (plan S3); the CV must belong to the user."""
+        if limit is not None:
+            check_duration(await self._snapshot(user_id, limit), config.duration_min)
         if cv_id is not None and await self._cvs.get(user_id, cv_id) is None:
             raise CVNotFoundError(str(cv_id))
         previous = await self._sessions.list_recent(user_id, limit=12)
@@ -67,9 +76,21 @@ class SessionService:
     async def list_recent(self, user_id: UUID, *, limit: int, offset: int) -> list[SessionRecord]:
         return await self._sessions.list_recent(user_id, limit=limit, offset=offset)
 
-    async def token(self, user_id: UUID, session_id: UUID) -> tuple[str, str, str]:
+    async def quota(self, user_id: UUID, limit: TierLimit | None) -> QuotaSnapshot | None:
+        return None if limit is None else await self._snapshot(user_id, limit)
+
+    async def _snapshot(self, user_id: UUID, limit: TierLimit) -> QuotaSnapshot:
+        now = utc_now()
+        start, end = day_bounds(now)
+        return snapshot(limit, await self._sessions.list_for_quota(user_id, start, end), now)
+
+    async def token(
+        self, user_id: UUID, session_id: UUID, *, limit: TierLimit | None
+    ) -> tuple[str, str, str]:
         """``(url, room, token)``; the room metadata carries the frozen config."""
-        record = await self.get(user_id, session_id)
+        record = await self._sessions.reserve(user_id, session_id, limit)
+        if record is None:
+            raise SessionNotFoundError(str(session_id))
         if record.status in (SessionStatus.COMPLETED, SessionStatus.INTERRUPTED):
             raise SessionClosedError(f"session is {record.status}")
         room = room_name(record.id)

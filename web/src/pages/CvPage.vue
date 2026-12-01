@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { mdiArrowLeft, mdiCheck, mdiClose, mdiDownload, mdiPencilOutline, mdiPlus } from '@mdi/js'
-import { exportFile, useQuasar } from 'quasar'
+import { exportFile } from 'quasar'
 import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { api, type CVUploaded } from '@/api/client'
+import { usePlatform } from '@/composables/platform'
+import { useNotify } from '@/composables/useHaptics'
 
 const { t } = useI18n()
+const inlineBack = !usePlatform().backButton.available
 
 const props = defineProps<{ id: string }>()
-const quasar = useQuasar()
+const notify = useNotify()
 const cv = shallowRef<CVUploaded>()
 const tags = shallowRef<string[]>([])
 const overview = computed(() =>
@@ -165,9 +168,9 @@ async function download(): Promise<void> {
     if (!data || exportFile(filename, data, 'application/pdf') !== true) {
       throw new Error('Could not download PDF')
     }
-    quasar.notify({ message: t('resumes.downloadHint') })
+    notify({ message: t('resumes.downloadHint') })
   } catch {
-    if (id === props.id) quasar.notify({ type: 'negative', message: t('resumes.downloadFailed') })
+    if (id === props.id) notify({ type: 'negative', message: t('resumes.downloadFailed') })
   } finally {
     if (id === props.id) downloading.value = false
   }
@@ -181,7 +184,7 @@ async function download(): Promise<void> {
     <template v-else-if="cv">
       <div class="cv-header q-mb-md">
         <q-btn
-          flat round dense :icon="mdiArrowLeft" :to="{ name: 'resumes' }"
+          v-if="inlineBack" flat round dense :icon="mdiArrowLeft" :to="{ name: 'resumes' }"
           :aria-label="t('resumes.back')"
         >
           <q-tooltip>{{ t('resumes.back') }}</q-tooltip>

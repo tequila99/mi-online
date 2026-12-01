@@ -1,4 +1,40 @@
 export default {
+  handoff: {
+    open: 'Open in browser',
+    retry: 'Retry creating link',
+    expired: 'This link has expired. Return to Telegram and tap again.',
+    confirm: 'Sign in as {name} (Telegram)?',
+    telegramAccount: 'Telegram account',
+    replacing: 'Your current sign-in will be replaced',
+    signIn: 'Sign in',
+    cancel: 'Cancel',
+    voiceUnavailable: 'Voice is unavailable in Telegram on this device',
+    reason: {
+      'mic-denied': 'Telegram has no access to the microphone. Continue the interview in your browser.',
+      'mic-unavailable': 'The microphone is unavailable in Telegram on this device.',
+      timeout: 'Telegram did not answer the microphone request.',
+      'playback-blocked': 'Telegram cannot play audio on this device.',
+    },
+    ios: 'Voice in Telegram on iPhone is unsupported. Open the interview in your browser or try starting here.',
+    unlock: 'Enable audio',
+    upload: 'Upload resume in browser',
+  },
+  telegram: {
+    title: 'Telegram sign in',
+    denied: 'Access to the application is denied.',
+    restart: 'Restart the application from the bot.',
+    open: 'Open the application from Telegram.',
+    unavailable: 'Sign in is temporarily unavailable. Try again later.',
+    rateLimit: 'Too many attempts. Try again later.',
+  },
+  quota: {
+    loadFailed: 'Could not update your allowance. Please retry.',
+    remaining: 'Remaining today: {count} min',
+    exhausted: 'Daily limit reached. Resets at {time}',
+    resets: 'Limit resets at {time}',
+    tooLong: 'You can start an interview of up to {count} min',
+  },
+
   common: {
     menu: "Menu",
     mainMenu: "Main menu",
@@ -22,6 +58,7 @@ export default {
     resumes: "CVs",
   },
   settings: {
+    saveFailed: 'Could not save language',
     interfaceLanguage: "Interface language",
   },
   interviews: {

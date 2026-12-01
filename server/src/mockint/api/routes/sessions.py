@@ -1,3 +1,4 @@
+import logging
 from statistics import mean
 from typing import Annotated, Any
 from uuid import UUID
@@ -6,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from mockint.api.deps import AdminDep, ServicesDep, UserDep
+from mockint.api.deps import AdminDep, LimitDep, ServicesDep, UserDep
 from mockint.api.schemas import (
     ApiError,
     CreateSessionRequest,
@@ -14,6 +15,7 @@ from mockint.api.schemas import (
     InterviewHistoryItem,
     InterviewHistoryPage,
     LiveKitToken,
+    QuotaError,
     SessionCreated,
     SessionSummary,
 )
@@ -29,13 +31,35 @@ from mockint.application.sessions import (
     SessionNotFoundError,
 )
 from mockint.domain.events import SessionEvent, StoredEvent, UnknownEvent
+from mockint.domain.quota import QuotaExceeded
 from mockint.domain.records import InterviewHistoryRecord, SessionRecord
 from mockint.domain.report import LanguageAssessment, TopicScore
-from mockint.domain.session import SessionConfig
+from mockint.domain.session import DURATION_STEP_MIN, SessionConfig
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 _NOT_FOUND: dict[int | str, dict[str, Any]] = {404: {"model": ApiError}}
+
+
+def _quota_error(exc: QuotaExceeded, user_id: UUID) -> JSONResponse:
+    quota = exc.quota
+    logging.getLogger("mockint.auth.telegram").info(
+        "quota_denied user_id=%s status=%s used=%s allowed=%s",
+        user_id,
+        429 if quota.allowed_max_min < DURATION_STEP_MIN else 409,
+        quota.used_today_min,
+        quota.allowed_max_min,
+    )
+    body = QuotaError(
+        detail=str(exc),
+        allowed_max_min=quota.allowed_max_min,
+        remaining_today_min=quota.remaining_today_min,
+        resets_at=quota.resets_at,
+    )
+    return JSONResponse(
+        body.model_dump(mode="json"),
+        status_code=429 if quota.allowed_max_min < DURATION_STEP_MIN else 409,
+    )
 
 
 def _summary(rec: SessionRecord) -> SessionSummary:
@@ -55,13 +79,16 @@ def _summary(rec: SessionRecord) -> SessionSummary:
     "",
     operation_id="createSession",
     status_code=status.HTTP_201_CREATED,
-    responses=_NOT_FOUND,
+    response_model=SessionCreated,
+    responses={**_NOT_FOUND, 409: {"model": QuotaError}, 429: {"model": QuotaError}},
 )
 async def create_session(
-    body: CreateSessionRequest, services: ServicesDep, user_id: UserDep
-) -> SessionCreated:
+    body: CreateSessionRequest, services: ServicesDep, user_id: UserDep, limit: LimitDep
+) -> SessionCreated | JSONResponse:
     try:
-        rec = await services.session_service.create(user_id, body.config, body.cv_id)
+        rec = await services.session_service.create(user_id, body.config, body.cv_id, limit=limit)
+    except QuotaExceeded as exc:
+        return _quota_error(exc, user_id)
     except CVNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="CV not found") from exc
     return SessionCreated(
@@ -179,13 +206,16 @@ async def request_hint(session_id: UUID, services: ServicesDep, user_id: UserDep
 @router.post(
     "/{session_id}/token",
     operation_id="createSessionToken",
-    responses={**_NOT_FOUND, 409: {"model": ApiError}},
+    response_model=LiveKitToken,
+    responses={**_NOT_FOUND, 409: {"model": ApiError | QuotaError}, 429: {"model": QuotaError}},
 )
 async def create_session_token(
-    session_id: UUID, services: ServicesDep, user_id: UserDep
-) -> LiveKitToken:
+    session_id: UUID, services: ServicesDep, user_id: UserDep, limit: LimitDep
+) -> LiveKitToken | JSONResponse:
     try:
-        url, room, token = await services.session_service.token(user_id, session_id)
+        url, room, token = await services.session_service.token(user_id, session_id, limit=limit)
+    except QuotaExceeded as exc:
+        return _quota_error(exc, user_id)
     except SessionNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found") from exc
     except SessionClosedError as exc:

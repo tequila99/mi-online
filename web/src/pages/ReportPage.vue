@@ -1,24 +1,28 @@
 <script setup lang="ts">
 import { mdiArrowDown, mdiArrowLeft, mdiArrowUp, mdiCog, mdiEqual, mdiRefresh } from '@mdi/js'
-import { useInterval, useQuasar } from 'quasar'
-import { computed, onMounted, ref, watch } from 'vue'
+import { useInterval } from 'quasar'
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { api, type Report } from '@/api/client'
 import { describeError } from '@/api/errors'
 import AnswerCard from '@/components/AnswerCard.vue'
 import ScoreBar from '@/components/ScoreBar.vue'
+import { usePlatform } from '@/composables/platform'
+import { useHaptics, useNotify } from '@/composables/useHaptics'
 import { useWordingPlayback } from '@/features/report/useWordingPlayback'
 import { categoryLabel } from '@/features/report/highlight'
 import { formatDateTime, reportStatusLabel } from '@/shared/format'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
+const haptics = useHaptics()
+const inlineBack = !usePlatform().backButton.available
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
 const downloading = ref(false)
-const $q = useQuasar()
+const notify = useNotify()
 const { registerInterval, removeInterval } = useInterval()
 
 const POLL_MS = 2500
@@ -32,7 +36,7 @@ const error = ref('')
 const loading = ref(true)
 const answersOpen = ref(false)
 const { active, playing, loading: wordingLoading, toggle, stop } = useWordingPlayback(() => {
-  $q.notify({ type: 'negative', message: t('reports.playbackFailed') })
+  notify({ type: 'negative', message: t('reports.playbackFailed') })
 })
 watch([answersOpen, report, () => props.id], stop)
 
@@ -40,21 +44,28 @@ const waiting = computed(() => status.value === 'pending' || status.value === 'r
 
 const AXES = ['grammar', 'vocabulary', 'appropriateness', 'fluency'] as const
 
-async function loadReport(): Promise<void> {
+let disposed = false
+onScopeDispose(() => { disposed = true })
+
+async function loadReport(id: string): Promise<boolean> {
   const { data, error: err } = await api.GET('/api/reports/{session_id}', {
-    params: { path: { session_id: props.id } },
+    params: { path: { session_id: id } },
   })
+  if (disposed || id !== props.id) return false
   if (data) {
     report.value = data
-  } else {
-    error.value = describeError(err, t('reports.loadFailed'))
+    return true
   }
+  error.value = describeError(err, t('reports.loadFailed'))
+  return false
 }
 
 async function refresh(): Promise<void> {
+  const id = props.id
   const { data, error: err, response } = await api.GET('/api/reports/{session_id}/status', {
-    params: { path: { session_id: props.id } },
+    params: { path: { session_id: id } },
   })
+  if (disposed || id !== props.id || status.value === 'ready') return
   if (!data) {
     if (response.status === 404 && ++notFoundPolls <= MAX_NOT_FOUND_POLLS) {
       status.value = 'pending'
@@ -68,7 +79,8 @@ async function refresh(): Promise<void> {
   status.value = data.status
   if (data.status === 'ready') {
     removeInterval()
-    await loadReport()
+    const wasWaiting = !loading.value
+    if (await loadReport(id) && wasWaiting) haptics.notify('success')
   } else if (data.status === 'failed') {
     removeInterval()
   }
@@ -82,7 +94,7 @@ async function downloadDiagnostics(includeTranscript: boolean): Promise<void> {
       parseAs: 'blob',
     })
     if (!data) {
-      $q.notify({ type: 'negative', message: describeError(err, t('reports.downloadFailed')) })
+      notify({ type: 'negative', message: describeError(err, t('reports.downloadFailed')) })
       return
     }
     const url = URL.createObjectURL(data)
@@ -92,7 +104,7 @@ async function downloadDiagnostics(includeTranscript: boolean): Promise<void> {
     link.click()
     URL.revokeObjectURL(url)
   } catch {
-    $q.notify({ type: 'negative', message: t('reports.downloadFailed') })
+    notify({ type: 'negative', message: t('reports.downloadFailed') })
   } finally {
     downloading.value = false
   }
@@ -103,7 +115,7 @@ async function rerun(): Promise<void> {
     params: { path: { session_id: props.id } },
   })
   if (err) {
-    $q.notify({ type: 'negative', message: describeError(err) })
+    notify({ type: 'negative', message: describeError(err) })
     return
   }
   status.value = 'pending'
@@ -139,7 +151,7 @@ const changeColor = computed(() =>
 <template>
   <q-page class="app-page">
     <div class="row items-center justify-between q-mb-sm">
-      <q-btn flat no-caps :icon="mdiArrowLeft" :label="t('reports.back')" :to="{ name: 'interviews' }" class="app-back" />
+      <q-btn v-if="inlineBack" flat no-caps :icon="mdiArrowLeft" :label="t('reports.back')" :to="{ name: 'interviews' }" class="app-back" />
       <q-btn
         v-if="auth.diagnostics"
         flat

@@ -1,5 +1,9 @@
-import type { InjectionKey } from 'vue'
+import { inject, type InjectionKey } from 'vue'
 
-import type { Platform } from '@/platform'
+import { platform, type Platform } from '@/platform'
 
 export const PLATFORM_KEY: InjectionKey<Platform> = Symbol('platform')
+
+export function usePlatform(): Platform {
+  return inject(PLATFORM_KEY, platform)
+}

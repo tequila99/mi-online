@@ -1,3 +1,5 @@
+import logging
+
 import uvicorn
 from fastapi import FastAPI
 
@@ -9,6 +11,7 @@ from mockint.adapters.null_pronunciation import NullPronunciationScorer
 from mockint.adapters.postgres.auth import PostgresAuth
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.job_queue import PostgresJobQueue
+from mockint.adapters.postgres.login_ticket import PostgresLoginTickets
 from mockint.adapters.postgres.repositories import (
     PostgresCVRepository,
     PostgresLevelHistoryRepository,
@@ -17,6 +20,7 @@ from mockint.adapters.postgres.repositories import (
     PostgresTurnRepository,
     PostgresUserRepository,
 )
+from mockint.adapters.postgres.telegram_auth import PostgresTelegramAuth
 from mockint.adapters.pypdf_text import PypdfTextExtractor
 from mockint.api.app import build_app
 from mockint.api.deps import Services
@@ -93,6 +97,19 @@ def build_services(settings: Settings) -> Services:
         api_key=settings.api_key.get_secret_value(),
         allow_unauthenticated=settings.allow_unauthenticated,
         auth=auth,
+        login_tickets=PostgresLoginTickets(db, settings.login_ticket_ttl_s) if auth else None,
+        login_ticket_ttl_s=settings.login_ticket_ttl_s,
+        telegram_auth=PostgresTelegramAuth(
+            db, jwt_secret, settings.allowed_username_set, settings.telegram_max_new_users_per_day
+        )
+        if jwt_secret and settings.bot_token_list
+        else None,
+        telegram_bot_tokens=tuple(settings.bot_token_list),
+        rate_limit_tg_login_ip=settings.rate_limit_tg_login_ip,
+        rate_limit_tg_login_user=settings.rate_limit_tg_login_user,
+        rate_limit_ticket_issue=settings.rate_limit_ticket_issue,
+        rate_limit_ticket_redeem=settings.rate_limit_ticket_redeem,
+        telegram_max_age_s=settings.telegram_init_data_max_age_s,
         admin_emails=settings.admin_email_set,
         synthesize_wording=GroqWordingSynthesizer(
             groq_client(settings, timeout=45.0),
@@ -103,6 +120,7 @@ def build_services(settings: Settings) -> Services:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     settings = settings or Settings()
     services = build_services(settings)
     return build_app(services, version=__version__)

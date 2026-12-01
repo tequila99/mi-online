@@ -1,5 +1,5 @@
 import dataclasses
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -26,6 +26,7 @@ CONFIG = SessionConfig(
     scope=["postgres"], tech_level="senior", language_level="B2", duration_min=15
 ).snapshot()
 STALE_S = 900.0
+RESERVATION_TTL_S = 4500.0
 LAST_EVENT = max(e.ts for e in fixture_events())
 
 
@@ -66,6 +67,7 @@ async def env(engine: AsyncEngine, tmp_path: Path) -> Env:
         reports=reports,
         jobs=jobs,
         stale_after_s=STALE_S,
+        reservation_ttl_s=RESERVATION_TTL_S,
         now=lambda: clock[0],
     )
     return Env(sessions, reports, jobs, tmp_path, reaper, clock)
@@ -81,7 +83,7 @@ async def test_silent_active_session_is_interrupted_and_queued_for_evaluation(en
     assert record is not None
     assert record.status is SessionStatus.INTERRUPTED
     assert record.end_reason == END_REASON
-    assert record.ended_at is not None
+    assert record.ended_at == datetime(2026, 11, 16, 10, 0, 14, tzinfo=UTC)
     report = await env.reports.get(USER, sid)
     assert report is not None
     assert report.status is ReportStatus.PENDING
@@ -121,6 +123,26 @@ async def test_only_active_sessions_are_candidates(env: Env) -> None:
     after = await env.sessions.get(USER, created.id)
     assert after is not None
     assert after.status is SessionStatus.CREATED
+
+
+async def test_unused_reservation_is_released_after_its_ttl(env: Env) -> None:
+    record = await env.sessions.create(USER, CONFIG)
+    reserved = await env.sessions.reserve(USER, record.id, None)
+    assert reserved is not None
+    assert reserved.reserved_at is not None
+
+    env.clock[0] = reserved.reserved_at + timedelta(seconds=RESERVATION_TTL_S - 60)
+    await env.reaper.run_once()
+    kept = await env.sessions.get(USER, record.id)
+    assert kept is not None
+    assert kept.reserved_at == reserved.reserved_at
+
+    env.clock[0] = reserved.reserved_at + timedelta(seconds=RESERVATION_TTL_S + 1)
+    assert await env.reaper.run_once() == []
+    released = await env.sessions.get(USER, record.id)
+    assert released is not None
+    assert released.reserved_at is None
+    assert released.status is SessionStatus.CREATED
 
 
 async def test_second_pass_does_not_requeue(env: Env) -> None:

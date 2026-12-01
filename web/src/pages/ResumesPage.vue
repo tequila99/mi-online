@@ -4,14 +4,19 @@ import { computed, inject, onMounted, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
+import BrowserHandoff from '@/components/BrowserHandoff.vue'
+import { usePlatform } from '@/composables/platform'
+import { TELEGRAM_FILE_PICKER_BROKEN } from '@/platform/telegram'
 import ListAddButton from '@/components/ListAddButton.vue'
 import ListSearch from '@/components/ListSearch.vue'
 
 import { api, type CVUploaded, type Schemas } from '@/api/client'
 import CvUploadDialog from '@/components/CvUploadDialog.vue'
+import { usePrimaryAction } from '@/composables/usePrimaryAction'
 import { removedResumeKey, useResumeDeletion } from '@/features/cv/useResumeDeletion'
 
 const { t } = useI18n()
+const browserUpload = usePlatform().kind === 'telegram' && TELEGRAM_FILE_PICKER_BROKEN
 
 type Resume = Schemas['CVSummary']
 
@@ -25,6 +30,9 @@ const filteredResumes = computed(() => {
 const loading = shallowRef(true)
 const failed = shallowRef(false)
 const uploadOpen = shallowRef(false)
+const { inline } = usePrimaryAction(() => uploadOpen.value ? null
+  : { label: t('resumes.add'), enabled: true, onClick: () => { uploadOpen.value = true } })
+
 const { deleting, confirmDelete } = useResumeDeletion(removeFromList)
 const removedResume = inject(removedResumeKey)
 if (removedResume) watch(removedResume, (id) => { if (id) removeFromList(id) })
@@ -62,6 +70,7 @@ function swipeDelete(cv: Resume, reset: () => void): void {
 
 <template>
   <q-page class="app-page resumes-page">
+    <BrowserHandoff v-if="browserUpload" return-to="/cv" :message="t('handoff.upload')" />
     <ListSearch
       v-model="search" :placeholder="t('resumes.searchPlaceholder')"
       :label="t('resumes.search')"
@@ -113,7 +122,7 @@ function swipeDelete(cv: Resume, reset: () => void): void {
       </q-slide-item>
     </q-list>
 
-    <ListAddButton :label="t('resumes.add')" @click="uploadOpen = true" />
+    <ListAddButton v-if="inline" :label="t('resumes.add')" @click="uploadOpen = true" />
     <CvUploadDialog v-model="uploadOpen" @uploaded="openUploaded" />
   </q-page>
 </template>

@@ -1,6 +1,42 @@
 import type { MessageSchema } from './index'
 
 export default {
+  handoff: {
+    open: 'Открыть в браузере',
+    retry: 'Повторить выпуск ссылки',
+    expired: 'Ссылка устарела. Вернитесь в Telegram и нажмите ещё раз',
+    confirm: 'Войти как {name} (Telegram)?',
+    telegramAccount: 'Telegram-аккаунт',
+    replacing: 'Текущий вход будет заменён',
+    signIn: 'Войти',
+    cancel: 'Отмена',
+    voiceUnavailable: 'Голос недоступен в Telegram на этом устройстве',
+    reason: {
+      'mic-denied': 'У Telegram нет доступа к микрофону. Продолжите интервью в браузере.',
+      'mic-unavailable': 'Микрофон недоступен в Telegram на этом устройстве.',
+      timeout: 'Telegram не ответил на запрос доступа к микрофону.',
+      'playback-blocked': 'Telegram не может воспроизвести звук на этом устройстве.',
+    },
+    ios: 'Голос в Telegram на iPhone не поддерживается. Откройте интервью в браузере или попробуйте начать здесь.',
+    unlock: 'Включить звук',
+    upload: 'Загрузить резюме в браузере',
+  },
+  telegram: {
+    title: 'Вход через Telegram',
+    denied: 'Доступ к приложению закрыт.',
+    restart: 'Перезапустите приложение из бота.',
+    open: 'Откройте приложение из Telegram.',
+    unavailable: 'Вход временно недоступен. Попробуйте позже.',
+    rateLimit: 'Слишком много попыток, попробуйте позже.',
+  },
+  quota: {
+    loadFailed: 'Не удалось обновить лимит. Повторите попытку.',
+    remaining: 'Осталось сегодня: {count} мин',
+    exhausted: 'Лимит на сегодня исчерпан, обновится в {time}',
+    resets: 'Лимит обновится в {time}',
+    tooLong: 'Сейчас можно пройти интервью до {count} мин',
+  },
+
   common: {
     menu: "Меню",
     mainMenu: "Главное меню",
@@ -24,6 +60,7 @@ export default {
     resumes: "Резюме",
   },
   settings: {
+    saveFailed: 'Не удалось сохранить язык',
     interfaceLanguage: "Язык интерфейса",
   },
   interviews: {

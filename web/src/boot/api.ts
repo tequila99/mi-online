@@ -1,23 +1,28 @@
 import { defineBoot } from '#q-app'
 
-import { PLATFORM_KEY } from '@/composables/platform'
 import { setupApiClient } from '@/api/client'
-import { detectPlatform } from '@/platform'
+import { platform, telegramLaunchFailed } from '@/platform'
 import { useAuthStore } from '@/stores/auth'
+import { useProfileStore } from '@/stores/profile'
 
-export default defineBoot(({ app, router }) => {
+export default defineBoot(({ router }) => {
   const auth = useAuthStore()
+  const profile = useProfileStore()
   setupApiClient(() => {
+    profile.clear()
     auth.authenticated = false
     auth.diagnostics = false
-    void router.replace({ name: 'login' })
+    void router.replace({ name: platform.kind === 'telegram' || telegramLaunchFailed ? 'telegram-denied' : 'login' })
   })
   router.beforeEach(async (to) => {
-    if (to.meta.public || await auth.restore()) return true
-    return { name: 'login' }
+    if (telegramLaunchFailed && to.name !== 'telegram-denied') return { name: 'telegram-denied' }
+    if (platform.kind === 'telegram' && to.name === 'login') return { name: 'interviews' }
+    if (to.meta.public) return true
+    if (await auth.restore()) {
+      if (platform.kind === 'telegram' && !profile.profile) await profile.refresh()
+      else void profile.refresh()
+      return true
+    }
+    return { name: platform.kind === 'telegram' ? 'telegram-denied' : 'login' }
   })
-
-  const platform = detectPlatform()
-  app.provide(PLATFORM_KEY, platform)
-  router.isReady().then(() => platform.ready())
 })

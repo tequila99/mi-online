@@ -2,9 +2,18 @@
 import { useI18n } from 'vue-i18n'
 
 import SettingsSelect from '@/components/SettingsSelect.vue'
+import { useNotify } from '@/composables/useHaptics'
 import type { AppLocale } from '@/i18n'
+import { useProfileStore } from '@/stores/profile'
+import { resetTime } from '@/features/interviews/quota'
 
 const { locale, t } = useI18n({ useScope: 'global' })
+const profile = useProfileStore()
+const notify = useNotify()
+async function changeLanguage(value: string): Promise<void> {
+  try { await profile.setLanguage(value === 'ru-RU' ? 'ru-RU' : 'en-US') }
+  catch { notify({ type: 'negative', message: t('settings.saveFailed') }) }
+}
 const languages: { label: string; value: AppLocale }[] = [
   { label: 'English', value: 'en-US' },
   { label: 'Русский', value: 'ru-RU' },
@@ -14,11 +23,17 @@ const languages: { label: string; value: AppLocale }[] = [
 <template>
   <q-page class="app-page">
     <div class="settings-fields">
+      <p v-if="profile.quota">
+        {{ t('quota.remaining', { count: profile.quota.remaining_today_min }) }}<br>
+        {{ t('quota.resets', { time: resetTime(profile.quota.resets_at) }) }}
+      </p>
       <q-card flat bordered>
         <q-card-section>
           <SettingsSelect
-            v-model="locale"
-            :options="languages" :label="t('settings.interfaceLanguage')"
+            :model-value="locale"
+            :disabled="profile.savingLanguage || !profile.profile"
+            :options="languages"
+            :label="t('settings.interfaceLanguage')" @update:model-value="changeLanguage"
           />
         </q-card-section>
       </q-card>

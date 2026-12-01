@@ -4,8 +4,8 @@
 import { defineConfig } from '#q-app'
 
 export default defineConfig(() => ({
-  // 'pinia' first: later boot files may use stores (see src/boot/pinia.ts).
-  boot: ['pinia', 'icons', 'i18n', 'api'],
+  // Capture Telegram launch before auth boot; stores are installed before API guards.
+  boot: ['platform', 'pinia', 'icons', 'i18n', 'api'],
 
   css: ['app.scss'],
 
@@ -17,6 +17,9 @@ export default defineConfig(() => ({
     filenameBasedRouting: false,
     distDir: 'dist',
     extendViteConf(viteConf) {
+      // Define a boolean so production tree-shaking removes the diagnostic route.
+      viteConf.define ??= {}
+      viteConf.define['import.meta.env.VITE_TELEGRAM_DEBUG'] = JSON.stringify(process.env.VITE_TELEGRAM_DEBUG === 'true')
       viteConf.build ??= {}
       // Bundle fonts with the stylesheet so rendering needs no separate font request.
       viteConf.build.assetsInlineLimit = (filePath) =>
