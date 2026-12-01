@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from mockint.application.turn_recovery import complete_question
 from mockint.domain.events import (
     AgentTurnEvent,
     SessionEndedEvent,
@@ -25,6 +26,7 @@ class Answer:
     text: str
     question: str | None
     language: str
+    cut_off: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,14 +47,28 @@ def build_transcript(events: Sequence[StoredEvent]) -> InterviewTranscript:
 
     answers: list[Answer] = []
     last_question: str | None = None
+    cut_off: str | None = None
     reached_wrap_up = False
     for event in sorted(events, key=lambda e: e.seq):
         if isinstance(event, AgentTurnEvent):
-            last_question = event.payload.text.strip() or last_question
+            text = event.payload.text.strip()
+            if event.payload.interrupted:
+                if question := complete_question(text, interrupted=True):
+                    last_question = question
+                    cut_off = text[len(question) :].strip() or None
+                else:
+                    cut_off = text or cut_off
+            elif text:
+                cut_off = None
+                # A finished reply is the question even without "?": "Design a retry strategy."
+                last_question = text
         elif isinstance(event, UserTurnEvent):
             text = event.payload.text.strip()
             if text:
-                answers.append(Answer(event.seq, text, last_question, event.payload.language))
+                answers.append(
+                    Answer(event.seq, text, last_question, event.payload.language, cut_off)
+                )
+                cut_off = None  # the rest of a split answer follows the same fragment
         elif isinstance(event, StageChangedEvent):
             reached_wrap_up = reached_wrap_up or event.payload.to_stage is InterviewStage.WRAP_UP
         elif isinstance(event, SessionEndedEvent):

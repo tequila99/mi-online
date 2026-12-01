@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from mockint.application.evaluation.evaluator import EmptyTranscriptError, Evaluator
 from mockint.application.evaluation.progress import compute_progress
+from mockint.application.evaluation.prompts import render_transcript
 from mockint.application.evaluation.transcript import (
     InterviewTranscript,
     TranscriptError,
@@ -23,7 +24,7 @@ from mockint.domain.evaluation import (
     TechnicalAnswerEval,
     TechnicalEval,
 )
-from mockint.domain.events import StoredEvent, parse_event
+from mockint.domain.events import AgentTurnEvent, StoredEvent, parse_event
 from mockint.domain.llm import ChatMessage
 from mockint.domain.records import LevelHistoryRecord
 from mockint.domain.report import AxisScore, IssueCategory, TopicScore
@@ -44,6 +45,48 @@ def test_transcript_from_the_event_log() -> None:
     assert answer.question == "Hi! Thanks for joining. How is your day going?"
     assert transcript.seq_max == 8
     assert not transcript.partial  # the log ends with a timer
+
+
+def test_interrupted_question_preserves_previous_question() -> None:
+    events = fixture_events()
+    full = next(event for event in events if isinstance(event, AgentTurnEvent))
+    fragment = full.model_copy(
+        update={
+            "seq": full.seq,
+            "payload": full.payload.model_copy(
+                update={"text": "And what about", "interrupted": True}
+            ),
+        }
+    )
+    events.insert(events.index(full) + 1, fragment)
+    transcript = build_transcript(events)
+    answer = transcript.answers[0]
+    assert answer.question == full.payload.text
+    assert answer.cut_off == "And what about"
+    prompt = render_transcript(transcript)
+    assert f"[Interviewer] {full.payload.text}" in prompt
+    assert "[Interviewer, cut off] And what about" in prompt
+
+
+def test_question_heard_before_interruption_becomes_the_question() -> None:
+    events = fixture_events()
+    full = next(event for event in events if isinstance(event, AgentTurnEvent))
+    payload = full.payload.model_copy(
+        update={"text": "How would you shard it? Think about", "interrupted": True}
+    )
+    events[events.index(full)] = full.model_copy(update={"payload": payload})
+    answer = build_transcript(events).answers[0]
+    assert answer.question == "How would you shard it?"
+    assert answer.cut_off == "Think about"
+
+
+def test_finished_reply_without_question_mark_is_the_question() -> None:
+    events = fixture_events()
+    full = next(event for event in events if isinstance(event, AgentTurnEvent))
+    text = "Imagine a queue with millions of messages. Design a retry strategy."
+    payload = full.payload.model_copy(update={"text": text})
+    events[events.index(full)] = full.model_copy(update={"payload": payload})
+    assert build_transcript(events).answers[0].question == text
 
 
 def test_transcript_is_partial_without_wrap_up() -> None:

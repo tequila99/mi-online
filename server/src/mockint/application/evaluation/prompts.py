@@ -55,5 +55,7 @@ def render_transcript(transcript: InterviewTranscript) -> str:
         if answer.question and answer.question != previous_question:
             lines += ["", f"[Interviewer] {answer.question}"]
             previous_question = answer.question
+        if answer.cut_off:
+            lines.append(f"[Interviewer, cut off] {answer.cut_off}")
         lines.append(f"[Answer seq={answer.seq}] {answer.text}")
     return "\n".join(lines)

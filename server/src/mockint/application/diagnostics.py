@@ -1,8 +1,9 @@
 """Interview diagnostics export for administrators.
 
 The document is built from an explicit allowlist of fields. Free-form strings that may carry
-user data or secrets (error messages, unknown event payloads, words, audio keys, the config,
-the CV) never reach it; spoken text is added only on request.
+user data or secrets (error messages, unknown event payloads, words, audio keys, the
+interview topics, the CV) never reach it; spoken text is added only on request. Of the config
+only enumerated fields and the number of topics are exported.
 """
 
 from datetime import UTC, datetime
@@ -15,9 +16,11 @@ from mockint.domain.common import StrictModel
 from mockint.domain.events import (
     AgentTurnEvent,
     ConnectionEvent,
+    ContinuationKind,
     ErrorEvent,
     MetricsEvent,
     SessionEndedEvent,
+    SessionStartedEvent,
     StageChangedEvent,
     StoredEvent,
     UnknownEvent,
@@ -51,6 +54,14 @@ class DiagnosticEvent(StrictModel):
     connection_state: str | None = None
     request_kind: str | None = None
     interrupted: bool | None = None
+    started_ms: int | None = None
+    ended_ms: int | None = None
+    speech_started_ms: int | None = None
+    speech_ended_ms: int | None = None
+    spoken_chars: int | None = None
+    continuation: ContinuationKind | None = None
+    eou_probability: float | None = None
+    eou_reason: Literal["pending", "model"] | None = None
     end_reason: str | None = None
     error_component: str | None = None
     error_code: str | None = None
@@ -64,6 +75,14 @@ class DiagnosticTurn(StrictModel):
     text: str
 
 
+class DiagnosticConfig(StrictModel):
+    duration_min: int
+    language_level: str
+    tech_level: str
+    mode: str
+    scope_size: int
+
+
 class SessionDiagnostics(StrictModel):
     version: int = DIAGNOSTICS_VERSION
     session_id: UUID
@@ -72,6 +91,7 @@ class SessionDiagnostics(StrictModel):
     end_reason: str | None
     report_status: str | None
     log_status: LogStatus
+    config: DiagnosticConfig | None = None
     events: list[DiagnosticEvent]
     transcript: list[DiagnosticTurn] | None = None
 
@@ -92,7 +112,22 @@ def _event(event: StoredEvent) -> DiagnosticEvent:
         case UserRequestEvent(payload=p):
             return DiagnosticEvent(type=event.type, request_kind=p.kind, **base)
         case AgentTurnEvent(payload=p):
-            return DiagnosticEvent(type=event.type, interrupted=p.interrupted, **base)
+            return DiagnosticEvent(
+                type=event.type,
+                interrupted=p.interrupted,
+                started_ms=p.started_ms,
+                spoken_chars=len(p.text),
+                **base,
+            )
+        case UserTurnEvent(payload=p):
+            return DiagnosticEvent(
+                type=event.type,
+                started_ms=p.started_ms,
+                ended_ms=p.ended_ms,
+                speech_started_ms=p.speech_started_ms,
+                speech_ended_ms=p.speech_ended_ms,
+                **base,
+            )
         case SessionEndedEvent(payload=p):
             return DiagnosticEvent(type=event.type, end_reason=p.reason, **base)
         case ErrorEvent(payload=p):
@@ -103,6 +138,9 @@ def _event(event: StoredEvent) -> DiagnosticEvent:
             return DiagnosticEvent(
                 type=event.type,
                 turn_seq=p.turn_seq,
+                continuation=p.continuation,
+                eou_probability=p.eou_probability,
+                eou_reason=p.eou_reason,
                 latency=Latency(
                     end_of_turn_ms=p.end_of_turn_ms,
                     stt_ms=p.stt_ms,
@@ -148,6 +186,7 @@ def build_diagnostics(
         if include_transcript
         else None
     )
+    config = next((e.payload.config for e in ordered if isinstance(e, SessionStartedEvent)), None)
     return SessionDiagnostics(
         session_id=session.id,
         exported_at=datetime.now(UTC),
@@ -155,6 +194,15 @@ def build_diagnostics(
         end_reason=session.end_reason,
         report_status=report_status.value if report_status else None,
         log_status=log_status,
+        config=DiagnosticConfig(
+            duration_min=config.duration_min,
+            language_level=config.language_level,
+            tech_level=config.tech_level,
+            mode=config.mode,
+            scope_size=len(config.scope),
+        )
+        if config is not None
+        else None,
         events=[_event(e) for e in ordered],
         transcript=transcript,
     )

@@ -12,6 +12,7 @@ from typing import Literal
 from mockint.application.interviewer import build_instructions
 from mockint.application.language import is_russian, switch_to_target_language_note
 from mockint.application.scenario import StageChange, StageMachine
+from mockint.application.turn_recovery import DialogueTurn, repeat_note
 from mockint.domain.cv import CVProfile
 from mockint.domain.session import InterviewStage, SessionConfig
 from mockint.ports import QuestionSource
@@ -87,7 +88,14 @@ class InterviewDirector:
             return switch_to_target_language_note(self._config.interview_language)
         return None
 
-    def request_note(self, kind: RequestKind) -> str:
+    def request_note(self, kind: RequestKind, *, dialogue: Sequence[DialogueTurn] = ()) -> str:
+        # After the interview questions the last reply is an answer or a goodbye, not a question.
+        if (
+            kind == "repeat"
+            and self.stage not in (InterviewStage.CANDIDATE_QUESTIONS, InterviewStage.WRAP_UP)
+            and (note := repeat_note(dialogue))
+        ):
+            return note
         return _REQUEST_NOTES[kind]
 
     @property
