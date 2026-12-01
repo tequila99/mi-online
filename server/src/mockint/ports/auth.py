@@ -54,6 +54,10 @@ class TelegramLaunch:
     display_name: str | None = None
 
 
+class TelegramRegistrationClosed(Exception):
+    pass
+
+
 class TelegramNotAllowed(Exception):
     pass
 

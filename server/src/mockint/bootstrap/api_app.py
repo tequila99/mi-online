@@ -1,3 +1,5 @@
+import logging
+
 import uvicorn
 from fastapi import FastAPI
 
@@ -97,10 +99,16 @@ def build_services(settings: Settings) -> Services:
         auth=auth,
         login_tickets=PostgresLoginTickets(db, settings.login_ticket_ttl_s) if auth else None,
         login_ticket_ttl_s=settings.login_ticket_ttl_s,
-        telegram_auth=PostgresTelegramAuth(db, jwt_secret, settings.allowed_username_set)
+        telegram_auth=PostgresTelegramAuth(
+            db, jwt_secret, settings.allowed_username_set, settings.telegram_max_new_users_per_day
+        )
         if jwt_secret and settings.bot_token_list
         else None,
         telegram_bot_tokens=tuple(settings.bot_token_list),
+        rate_limit_tg_login_ip=settings.rate_limit_tg_login_ip,
+        rate_limit_tg_login_user=settings.rate_limit_tg_login_user,
+        rate_limit_ticket_issue=settings.rate_limit_ticket_issue,
+        rate_limit_ticket_redeem=settings.rate_limit_ticket_redeem,
         telegram_max_age_s=settings.telegram_init_data_max_age_s,
         admin_emails=settings.admin_email_set,
         synthesize_wording=GroqWordingSynthesizer(
@@ -112,6 +120,7 @@ def build_services(settings: Settings) -> Services:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     settings = settings or Settings()
     services = build_services(settings)
     return build_app(services, version=__version__)

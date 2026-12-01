@@ -1,3 +1,4 @@
+import logging
 from statistics import mean
 from typing import Annotated, Any
 from uuid import UUID
@@ -40,8 +41,15 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 _NOT_FOUND: dict[int | str, dict[str, Any]] = {404: {"model": ApiError}}
 
 
-def _quota_error(exc: QuotaExceeded) -> JSONResponse:
+def _quota_error(exc: QuotaExceeded, user_id: UUID) -> JSONResponse:
     quota = exc.quota
+    logging.getLogger("mockint.auth.telegram").info(
+        "quota_denied user_id=%s status=%s used=%s allowed=%s",
+        user_id,
+        429 if quota.allowed_max_min < DURATION_STEP_MIN else 409,
+        quota.used_today_min,
+        quota.allowed_max_min,
+    )
     body = QuotaError(
         detail=str(exc),
         allowed_max_min=quota.allowed_max_min,
@@ -80,7 +88,7 @@ async def create_session(
     try:
         rec = await services.session_service.create(user_id, body.config, body.cv_id, limit=limit)
     except QuotaExceeded as exc:
-        return _quota_error(exc)
+        return _quota_error(exc, user_id)
     except CVNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="CV not found") from exc
     return SessionCreated(
@@ -207,7 +215,7 @@ async def create_session_token(
     try:
         url, room, token = await services.session_service.token(user_id, session_id, limit=limit)
     except QuotaExceeded as exc:
-        return _quota_error(exc)
+        return _quota_error(exc, user_id)
     except SessionNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found") from exc
     except SessionClosedError as exc:

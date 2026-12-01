@@ -52,6 +52,10 @@ class Services:
     login_ticket_ttl_s: int = 60
     telegram_auth: TelegramAuthService | None = None
     telegram_bot_tokens: tuple[str, ...] = ()
+    rate_limit_tg_login_ip: int = 30
+    rate_limit_tg_login_user: int = 10
+    rate_limit_ticket_issue: int = 6
+    rate_limit_ticket_redeem: int = 20
     telegram_max_age_s: int = 86400
     admin_emails: frozenset[str] = frozenset()
     synthesize_wording: Callable[[str, InterviewerVoice | None], Awaitable[bytes]] | None = None

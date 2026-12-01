@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.postgres.db import create_engine, create_session_factory
+from mockint.adapters.postgres.housekeeping import PostgresHousekeepingRepository
 from mockint.adapters.postgres.job_queue import PostgresJobQueue
 from mockint.adapters.postgres.repositories import (
     PostgresLevelHistoryRepository,
@@ -19,6 +20,7 @@ from mockint.adapters.postgres.repositories import (
 )
 from mockint.application.evaluation.evaluator import Evaluator
 from mockint.application.evaluation.service import EVALUATE_JOB, EvaluationService
+from mockint.application.housekeeping import Housekeeper
 from mockint.application.jobs import JobWorker, PermanentJobError
 from mockint.application.reaper import StaleSessionReaper
 from mockint.bootstrap.llm import build_chat_llm
@@ -46,6 +48,15 @@ async def reap_forever(reaper: StaleSessionReaper, *, interval_s: float) -> None
             await reaper.run_once()
         except Exception:  # keep the loop alive: the database may be briefly unreachable
             log.exception("reaper pass failed")
+        await asyncio.sleep(interval_s)
+
+
+async def housekeeping_forever(housekeeper: Housekeeper, *, interval_s: float) -> None:
+    while True:
+        try:
+            await housekeeper.run_once()
+        except Exception:
+            log.exception("housekeeping pass failed")
         await asyncio.sleep(interval_s)
 
 
@@ -98,6 +109,10 @@ async def _run(settings: Settings) -> None:
     log.info("worker started")
     await asyncio.gather(
         build_worker(settings, db).run_forever(poll_s=settings.job_poll_s),
+        housekeeping_forever(
+            Housekeeper(PostgresHousekeepingRepository(db)),
+            interval_s=settings.housekeeping_interval_s,
+        ),
         reap_forever(build_reaper(settings, db), interval_s=settings.reap_interval_s),
     )
 

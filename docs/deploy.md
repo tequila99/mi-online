@@ -261,7 +261,7 @@ UPDATE tier SET daily_minutes = 10, max_session_minutes = 10 WHERE code = 'free'
 затем вернуть предыдущие образы API, worker и web вместе. Откат удаляет тарифы,
 язык профиля и отметки резервирования; интервью и отчёты сохраняются.
 
-## Telegram Mini App (этап 2)
+## Telegram Mini App
 
 Единая сборка клиента работает в браузере и в Telegram. Создайте тестового бота
 через BotFather (`/newbot`), настройте Mini App либо кнопку меню (`/setmenubutton`)
@@ -272,7 +272,7 @@ UPDATE tier SET daily_minutes = 10, max_session_minutes = 10 WHERE code = 'free'
 
 `TELEGRAM_ALLOWED_USERNAMES` — никнеймы через запятую, регистр и начальный `@`
 не важны. **Пустой список открывает вход всем**, в отличие от `AUTH_ALLOWED_EMAILS`.
-До реализации ограничения частоты на этапе 5 в проде используйте непустой список.
+В проде сохраняйте непустой список до выкатки и приёмки этапа 5.
 Допуск проверяется при первой привязке; затем аккаунт определяется по Telegram ID.
 Смена никнейма доступ не отзывает. Для отзыва удалите привязку и auth-сессии
 пользователя. Email-аккаунт и Telegram-аккаунт одного человека остаются разными.
@@ -338,4 +338,113 @@ SHA-256, секрет передаётся во фрагменте URL и уда
 Откат миграции: новым образом API выполните `alembic downgrade 0009`, затем
 верните предыдущие образы API, worker и web. Удаляются одноразовые ссылки и
 `display_name`; интервью и аккаунты сохраняются. Открытый вход Telegram в проде
-по-прежнему запрещён до этапа 5: оставляйте список допуска непустым.
+разрешайте только после приёмки этапа 5 и решения владельца; до этого список допуска непуст.
+
+### Настройка ботов и эксплуатация (этап 5)
+
+Создайте через `/newbot` в BotFather два отдельных бота: тестовый и боевой.
+Для каждого задайте описание (`/setdescription`) и кнопку меню (`/setmenubutton`):
+текст «Открыть интервью», URL `https://<APP_DOMAIN>`.
+Через `/newapp` привяжите Mini App к боту, укажите название, описание, изображение,
+HTTPS URL и короткое имя (например `interview`). Ссылка будет
+`https://t.me/<bot_username>/<short_name>`. Для изменения используйте `/myapps`.
+Также можно настроить Main Mini App через настройки бота в BotFather.
+См. [документацию Telegram](https://core.telegram.org/bots/webapps).
+Webhook и обработчик `/start` в MVP отсутствуют: используйте описание и кнопку меню;
+автоматического приветствия и уведомлений в чате нет.
+
+В отдельном тестовом окружении задайте токен тестового бота, в боевом — боевого.
+`TELEGRAM_BOT_TOKENS` принимает несколько токенов через запятую, каждый из них даёт
+доступ к этому окружению. Не добавляйте тестовый токен в прод без необходимости.
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `TELEGRAM_BOT_TOKENS` | пусто | Токены ботов; пусто отключает новый вход (503) |
+| `TELEGRAM_ALLOWED_USERNAMES` | пусто | Допуск новых привязок; в проде начните с `owner_username` |
+| `TELEGRAM_INIT_DATA_MAX_AGE_S` | 86400 | Срок подписанных данных запуска, секунды |
+| `LOGIN_TICKET_TTL_S` | 60 | Срок одноразовой ссылки |
+| `RATE_LIMIT_TG_LOGIN_IP` | 30 | Запросы входа с IP за 60 секунд |
+| `RATE_LIMIT_TG_LOGIN_USER` | 10 | Входы с проверенным Telegram ID за 60 секунд |
+| `RATE_LIMIT_TICKET_ISSUE` | 6 | Выпуск ссылок на пользователя за 60 секунд |
+| `RATE_LIMIT_TICKET_REDEEM` | 20 | Общий счётчик peek/redeem с IP за 60 секунд |
+| `TELEGRAM_MAX_NEW_USERS_PER_DAY` | 50 | Новые привязки за сутки UTC |
+| `HOUSEKEEPING_INTERVAL_S` | 3600 | Интервал уборки воркером |
+| `VITE_TELEGRAM_DEBUG` | false | Eruda и медиадиагностика; задаётся при сборке клиента |
+
+`0` отключает соответствующий `RATE_LIMIT_*` или предел регистраций.
+После изменения серверного окружения пересоздайте контейнеры:
+`docker compose up -d --force-recreate api worker` (из `/opt/mockint`).
+Счётчики живут в одном процессе API и сбрасываются при перезапуске; несколько
+процессов потребуют общего хранилища счётчиков. API должен оставаться доступен
+только через Caddy: IP берётся из доверенного прокси, без публичного порта API.
+Пользователи за NAT делят IP-лимит. При 429 учитывайте заголовок `Retry-After`.
+
+Для закрытого допуска заполните `TELEGRAM_ALLOWED_USERNAMES` и перезапустите API.
+Это ограничивает только **новые привязки**. Для полного отключения новых входов
+очистите `TELEGRAM_BOT_TOKENS`; уже выданные сессии сохраняют срок действия.
+Для отзыва конкретного пользователя сначала уберите его никнейм из списка допуска.
+При открытом входе он сможет зарегистрироваться повторно: постоянного запрета по ID
+в MVP нет. Замените `123456789` на Telegram ID и выполните в psql:
+
+```sql
+BEGIN;
+SELECT pg_advisory_xact_lock(590009);
+DELETE FROM auth_session WHERE user_id IN (
+  SELECT user_id FROM telegram_identity WHERE telegram_id = 123456789
+);
+DELETE FROM login_ticket WHERE user_id IN (
+  SELECT user_id FROM telegram_identity WHERE telegram_id = 123456789
+);
+DELETE FROM telegram_identity WHERE telegram_id = 123456789;
+COMMIT;
+```
+
+Удаление билетов также отзывает ещё не использованные ссылки; интервью и аккаунт
+сохраняются. Перед отзывом отключите вход через ботов, если нужно исключить
+параллельный повторный вход во время операции.
+
+Логи API содержат события без подписанных данных, токенов и имён. Например:
+
+```bash
+docker compose logs --since 24h api | grep -c 'telegram_login outcome=ok'
+docker compose logs --since 24h api | grep -c 'telegram_login outcome=denied'
+docker compose logs --since 24h api | grep -c 'telegram_login outcome=rejected'
+docker compose logs --since 24h api | grep -c 'telegram_login outcome=rate_limited'
+docker compose logs --since 24h api | grep -c 'reason=cap'
+docker compose logs --since 24h api | grep -c 'login_ticket outcome=redeemed'
+docker compose logs --since 24h api | grep -c 'quota_denied'
+```
+
+`bot` — индекс токена в списке (с нуля), `new=True` — первая привязка.
+Prometheus и Sentry в MVP не подключены; для WebView используйте отладочную сборку.
+Журналы ограничены ротацией Docker, поэтому эти команды считают только сохранённые события.
+
+Воркер удаляет билеты, истёкшие или погашенные **больше суток назад**, и истёкшие
+`auth_session`. Для проверки после запуска воркера выполните:
+
+```sql
+SELECT count(*) FROM login_ticket
+WHERE expires_at < now() - interval '1 day' OR used_at < now() - interval '1 day';
+SELECT count(*) FROM auth_session WHERE expires_at < now();
+```
+
+После прохода ожидается 0 (между проходами могут появляться новые истёкшие строки).
+Уборщик запускается сразу при старте worker, затем по интервалу; ошибки видны в
+`docker compose logs worker` как `housekeeping pass failed`.
+
+Для проверки IP-лимита на техническом домене отправьте 31 запрос
+`POST /api/auth/telegram` с `Origin: https://<APP_DOMAIN>` и JSON
+`{"init_data":"invalid"}` в течение минуты: первые 30 вернут 401, 31-й — 429
+с `Retry-After`. После указанного интервала запрос снова вернёт 401.
+Использование неверной подписи позволяет проверить IP-лимит независимо от лимита ID.
+
+Открытый вход (`TELEGRAM_ALLOWED_USERNAMES=`) разрешайте только после выкатки этапа 5
+и проверки лимитов, уборки и журналов на домене. Решение владельца запишите в журнал
+задачи вместе с датой и выбранным пределом регистраций. По умолчанию оставляйте список
+непустым. Этап 5 не добавляет миграций; для отката достаточно предыдущих образов API
+и worker, лимиты можно отключить через `0`.
+
+При смене домена обновите DNS, `APP_DOMAIN` для Caddy, `APP_URL=https://<домен>` для
+Origin и ссылок, `LIVEKIT_PUBLIC_URL=wss://<домен>` для голоса. Пересоздайте контейнеры
+и обновите URL кнопки меню, Mini App и Main Mini App у обоих ботов в BotFather.
+Переменной `AUTH_ORIGIN` нет. Проверьте вход, переход в браузер и голос на новом домене.

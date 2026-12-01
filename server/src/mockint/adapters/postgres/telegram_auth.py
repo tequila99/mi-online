@@ -1,7 +1,8 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from mockint.adapters.postgres.jwt_tokens import JwtCodec
@@ -12,14 +13,22 @@ from mockint.adapters.postgres.tables import (
     TelegramIdentityRow,
     UserRow,
 )
-from mockint.ports.auth import ACCESS_TTL, TelegramLaunch, TelegramNotAllowed
+from mockint.ports.auth import (
+    ACCESS_TTL,
+    TelegramLaunch,
+    TelegramNotAllowed,
+    TelegramRegistrationClosed,
+)
 
 
 class PostgresTelegramAuth:
-    def __init__(self, db: Factory, secret: str, allowed: frozenset[str]) -> None:
+    def __init__(
+        self, db: Factory, secret: str, allowed: frozenset[str], max_new_users_per_day: int = 50
+    ) -> None:
         self._db = db
         self._codec = JwtCodec(secret)
         self._allowed = allowed
+        self._max_new_users = max_new_users_per_day
 
     async def login(self, launch: TelegramLaunch) -> tuple[str, UUID]:
         now = datetime.now(UTC)
@@ -27,11 +36,27 @@ class PostgresTelegramAuth:
         session_id = uuid4()
         async with self._db.begin() as db:
             identity = await db.get(TelegramIdentityRow, launch.telegram_id)
+            new = identity is None
+            if identity is None:
+                await db.execute(text("SELECT pg_advisory_xact_lock(590009)"))
+                identity = await db.get(TelegramIdentityRow, launch.telegram_id)
+                new = identity is None
             if identity is None:
                 if self._allowed and (
                     not launch.username or launch.username.casefold() not in self._allowed
                 ):
                     raise TelegramNotAllowed
+                start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+                count = await db.scalar(
+                    select(func.count())
+                    .select_from(TelegramIdentityRow)
+                    .where(
+                        TelegramIdentityRow.created_at >= start,
+                        TelegramIdentityRow.created_at < start + timedelta(days=1),
+                    )
+                )
+                if self._max_new_users and (count or 0) >= self._max_new_users:
+                    raise TelegramRegistrationClosed
                 candidate = uuid4()
                 db.add(
                     UserRow(
@@ -70,4 +95,10 @@ class PostgresTelegramAuth:
             db.add(
                 AuthSessionRow(id=session_id, user_id=user, refresh_id=uuid4(), expires_at=expires)
             )
+        logging.getLogger("mockint.auth.telegram").info(
+            "telegram_login outcome=ok reason=- user_id=%s new=%s bot=%s",
+            user,
+            new,
+            launch.bot_index,
+        )
         return self._codec.encode("access", user, session_id, expires), user

@@ -199,3 +199,5 @@ VAD и детектор конца реплики работают локаль�
 ```sql
 UPDATE tier SET daily_minutes = 10, max_session_minutes = 10 WHERE code = 'free';
 ```
+
+Настройка ботов и эксплуатация: [Telegram Mini App](docs/deploy.md#telegram-mini-app).

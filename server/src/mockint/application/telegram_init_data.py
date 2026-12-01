@@ -9,12 +9,15 @@ from mockint.ports.auth import TelegramLaunch
 
 
 class InitDataRejected(ValueError):
-    pass
+    def __init__(self, message: str, reason: str = "format") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def verify_init_data(
     raw: str, bot_tokens: list[str], *, now: float, max_age_s: int
 ) -> TelegramLaunch:
+    reason = "format"
     try:
         if len(raw.encode()) > 4096:
             raise ValueError()
@@ -30,11 +33,15 @@ def verify_init_data(
             expected = hmac.new(secret, check, hashlib.sha256).hexdigest()
             if hmac.compare_digest(expected, given):
                 matched = index
+        reason = "signature"
         if matched is None:
             raise ValueError()
+        reason = "format"
         date = int(data["auth_date"])
+        reason = "age"
         if date < now - max_age_s or date > now + 60:
             raise ValueError()
+        reason = "format"
         user = json.loads(data["user"])
         if not isinstance(user, dict):
             raise ValueError()
@@ -57,4 +64,4 @@ def verify_init_data(
             display_name,
         )
     except (ValueError, KeyError, TypeError, UnicodeError) as exc:
-        raise InitDataRejected("Invalid Telegram launch data") from exc
+        raise InitDataRejected("Invalid Telegram launch data", reason) from exc
