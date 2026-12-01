@@ -13,8 +13,10 @@ afterEach(() => { sessionStorage.clear(); history.replaceState(null, '', '/'); v
 
 it('reads actual SDK storage after reload and emits ready/expand', async () => {
   const events: string[] = []
+  const setups: unknown[] = []
   mockTelegramEnv({ launchParams: launch, onEvent: (event) => {
     events.push(event.name)
+    if (event.name === 'web_app_setup_main_button') setups.push(event.params)
     if (event.name === 'web_app_request_viewport') {
       emitEvent('viewport_changed', { height: 720, width: 390, is_expanded: true, is_state_stable: true })
     }
@@ -44,11 +46,30 @@ it('reads actual SDK storage after reload and emits ready/expand', async () => {
 
   const onPrimary = vi.fn()
   platform.primaryAction.set({ label: 'Start', enabled: false, onClick: onPrimary })
+  await Promise.resolve()
   emitEvent('main_button_pressed')
   expect(onPrimary).not.toHaveBeenCalled()
   platform.primaryAction.set({ label: 'Start', enabled: true, onClick: onPrimary })
+  await Promise.resolve()
   emitEvent('main_button_pressed')
   platform.primaryAction.set(null)
+  await Promise.resolve()
+  emitEvent('main_button_pressed')
+  expect(onPrimary).toHaveBeenCalledTimes(1)
+
+  // A tab switch hides the visible button and re-shows it within one tick:
+  // Telegram gets only the final state.
+  const onNext = vi.fn()
+  platform.primaryAction.set({ label: 'Old', enabled: true, onClick: onPrimary })
+  await Promise.resolve()
+  expect(setups.at(-1)).toEqual(expect.objectContaining({ text: 'Old', is_visible: true }))
+  setups.length = 0
+  platform.primaryAction.set(null)
+  platform.primaryAction.set({ label: 'New', enabled: true, onClick: onNext })
+  await Promise.resolve()
+  expect(setups).toEqual([expect.objectContaining({ text: 'New', is_visible: true })])
+  emitEvent('main_button_pressed')
+  expect(onNext).toHaveBeenCalledTimes(1)
   expect(onPrimary).toHaveBeenCalledTimes(1)
 
   emitEvent('theme_changed', { theme_params: { bg_color: '#121212' } })

@@ -2,7 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, shallowRef } from 'vue'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
 import { PLATFORM_KEY } from './platform'
 import { useBackButton } from './useBackButton'
@@ -92,8 +92,36 @@ it('returns the main button to the previous owner whichever owner leaves first',
   await nextTick()
   expect(current()?.label).toBe('dialog')
   showDialog.value = false
-  await nextTick()
+  await flushPromises()
   expect(current()).toBeNull()
+  wrapper.unmount()
+})
+
+it('hands the main button to the next page without hiding it in between', async () => {
+  const fake = fakePlatform()
+  const page = (label: string) => defineComponent({
+    setup() {
+      usePrimaryAction(() => ({ label, enabled: true, onClick: () => {} }))
+      return () => null
+    },
+  })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/', name: 'interviews', component: () => Promise.resolve(page('interview')) },
+    { path: '/cv', name: 'resumes', component: () => Promise.resolve(page('resume')) },
+  ] })
+  await router.push('/')
+  const wrapper = mount(defineComponent({ setup: () => () => h(RouterView) }), {
+    global: { plugins: [router], provide: { [PLATFORM_KEY]: fake.platform } },
+  })
+  await flushPromises()
+  const labels = () => fake.set.mock.calls.map(([action]) => action?.label ?? null)
+  expect(labels()).toEqual(['interview'])
+
+  await router.push('/cv')
+  await flushPromises()
+  await router.push('/')
+  await flushPromises()
+  expect(labels()).toEqual(['interview', 'resume', 'interview'])
   wrapper.unmount()
 })
 

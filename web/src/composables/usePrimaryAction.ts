@@ -1,4 +1,4 @@
-import { onScopeDispose, shallowReactive, watchEffect } from 'vue'
+import { nextTick, onScopeDispose, shallowReactive, watchEffect } from 'vue'
 
 import type { Platform, PrimaryAction } from '@/platform'
 import { usePlatform } from './platform'
@@ -30,7 +30,9 @@ export function usePrimaryAction(source: ActionSource): { inline: boolean } {
   })
   onScopeDispose(() => {
     owners.splice(owners.indexOf(source), 1)
-    if (!owners.length) platform.primaryAction.set(null)
+    // A route change unmounts the old page before the new one claims the button.
+    // Hide only if nobody claims it, so Telegram never sees a hide/show pair.
+    if (!owners.length) void nextTick(() => { if (!owners.length) platform.primaryAction.set(null) })
   })
   return { inline: false }
 }
