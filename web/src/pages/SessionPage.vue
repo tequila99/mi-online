@@ -264,7 +264,7 @@ function goToReport(): void {
             :message="handoffMessage"
           />
           <q-btn v-if="live.needsAudioUnlock.value" outline :label="t('handoff.unlock')" @click="live.unlockAudio" />
-          <div v-if="live.error.value" class="text-negative text-center" role="alert">
+          <div v-if="live.error.value && !(platform.kind === 'telegram' && live.fallback.value)" class="text-negative text-center" role="alert">
             {{ live.error.value }}
           </div>
         </div>

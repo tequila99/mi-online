@@ -9,8 +9,13 @@ import { api } from '@/api/client'
 import { i18n } from '@/i18n'
 import { useLiveSession } from './live-session'
 
+const livekit = vi.hoisted(() => ({ supported: true }))
+vi.mock('livekit-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('livekit-client')>()),
+  isBrowserSupported: () => livekit.supported,
+}))
 vi.mock('quasar', () => ({ useInterval: () => ({ registerInterval: vi.fn(), removeInterval: vi.fn() }) }))
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { livekit.supported = true; vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function mountSession(pinia: Pinia, platform?: Platform) {
   let live!: ReturnType<typeof useLiveSession>
@@ -98,4 +103,23 @@ it('offers browser fallback if audio resume never settles after a new gesture', 
   wrapper.unmount()
   disposePinia(pinia)
   vi.useRealTimers()
+})
+
+it('hands off to the browser without a token when Telegram has no WebRTC', async () => {
+  livekit.supported = false
+  const { BrowserPlatform } = await import('@/platform')
+  vi.stubGlobal('AudioContext', class { resume = vi.fn().mockResolvedValue(undefined); close = vi.fn().mockResolvedValue(undefined) })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const post = vi.spyOn(api, 'POST')
+  const pinia = createPinia()
+  const platform: Platform = new BrowserPlatform()
+  Object.defineProperty(platform, 'kind', { value: 'telegram' })
+  const { live, wrapper } = mountSession(pinia, platform)
+  await live.connect()
+  expect(post).not.toHaveBeenCalled()
+  expect(live.phase.value).toBe('idle')
+  expect(live.fallback.value).toBe('device-error')
+  expect(live.error.value).toBe('')
+  wrapper.unmount()
+  disposePinia(pinia)
 })
