@@ -13,16 +13,19 @@ function fakePlatform() {
   let back: (() => void) | undefined
   const set = vi.fn<(action: PrimaryAction | null) => void>()
   const impact = vi.fn()
+  const show = vi.fn()
+  const hide = vi.fn()
   const platform: Platform = Object.assign(new BrowserPlatform(), {
     kind: 'telegram' as const,
     backButton: { available: true, show: (handler: () => void) => {
+      show()
       back = handler
-      return () => { back = undefined }
+      return () => { hide(); back = undefined }
     } },
     primaryAction: { available: true, set },
     haptics: { impact, notify: vi.fn() },
   })
-  return { platform, set, impact, back: () => back }
+  return { platform, set, impact, show, hide, back: () => back }
 }
 
 it('hides Back on the root and public screens and walks the history elsewhere', async () => {
@@ -53,6 +56,30 @@ it('hides Back on the root and public screens and walks the history elsewhere', 
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('interviews')
   expect(fake.back()).toBeUndefined()
+  wrapper.unmount()
+})
+
+it('keeps Back shown across nested screens', async () => {
+  const screen = { template: '<div />' }
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/', name: 'interviews', component: screen },
+    { path: '/cv', name: 'resumes', component: screen },
+    { path: '/cv/:id', name: 'cv', meta: { parent: 'resumes' }, component: screen },
+  ] })
+  const fake = fakePlatform()
+  await router.push('/')
+  const wrapper = mount(defineComponent({ setup: () => { useBackButton(() => false); return () => null } }), {
+    global: { plugins: [router], provide: { [PLATFORM_KEY]: fake.platform } },
+  })
+  await router.push('/cv')
+  await router.push('/cv/42')
+  expect(fake.show).toHaveBeenCalledTimes(1)
+  expect(fake.hide).not.toHaveBeenCalled()
+  fake.back()?.()
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('resumes')
+  await router.push('/')
+  expect(fake.hide).toHaveBeenCalledTimes(1)
   wrapper.unmount()
 })
 

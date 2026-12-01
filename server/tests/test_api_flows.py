@@ -696,12 +696,22 @@ async def test_account_quota_profile_and_launch(env: Env) -> None:
         assert (await http.post(token_path)).status_code == 200
         assert (await http.get("/api/me")).json()["quota"]["used_today_min"] == 10
         assert (await http.post(token_path)).status_code == 200
-        denied = await http.post("/api/sessions", json={"config": config})
-        assert denied.status_code == 429
-        assert denied.json()["remaining_today_min"] == 0
+        too_long_now = await http.post("/api/sessions", json={"config": config})
+        assert too_long_now.status_code == 409
+        assert too_long_now.json()["remaining_today_min"] == 5
+        assert (
+            await http.post(f"/api/sessions/{first.json()['session_id']}/token")
+        ).status_code == 409
+        short = await http.post("/api/sessions", json={"config": {**CONFIG, "duration_min": 5}})
+        assert short.status_code == 201
+        short_token = f"/api/sessions/{short.json()['session_id']}/token"
+        assert (await http.post(short_token)).status_code == 200
         assert (
             await http.post(f"/api/sessions/{first.json()['session_id']}/token")
         ).status_code == 429
+        denied = await http.post("/api/sessions", json={"config": config})
+        assert denied.status_code == 429
+        assert denied.json()["remaining_today_min"] == 0
         active = await services.sessions.set_status(
             services.user_id, uuid.UUID(sid), SessionStatus.ACTIVE
         )
@@ -714,7 +724,7 @@ async def test_account_quota_profile_and_launch(env: Env) -> None:
             ended_at=active.started_at + timedelta(minutes=2),
         )
         assert (await http.delete(f"/api/sessions/{sid}")).status_code == 204
-        assert (await http.get("/api/me")).json()["quota"]["used_today_min"] == 2
+        assert (await http.get("/api/me")).json()["quota"]["used_today_min"] == 7
         assert (await http.post(token_path)).status_code == 404
 
 

@@ -247,7 +247,7 @@ async def test_quota_reservation_race_and_soft_delete(
     now = utc_now()
     quota = snapshot(tier, await repo.list_for_quota(USER, *day_bounds(now)), now)
     assert quota.used_today_min == 2
-    assert quota.allowed_max_min == 5
+    assert quota.allowed_max_min == 10
     assert await repo.reserve(OTHER, second.id, tier) is None
 
 
