@@ -21,6 +21,7 @@ from mockint.agent.audio_buffer import buffer_audio_start
 from mockint.agent.recorder import SessionRecorder
 from mockint.application.director import InterviewDirector
 from mockint.application.scenario import StageChange
+from mockint.application.turn_recovery import DialogueTurn, continuation_note
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,27 @@ def with_user_turn(chat_ctx: llm.ChatContext) -> llm.ChatContext:
         at -= 1
     items.insert(at, llm.ChatMessage(role="user", content=[SYNTHETIC_USER_TURN]))
     return context
+
+
+def dialogue_turns(
+    ctx: llm.ChatContext, new_message: llm.ChatMessage | None = None
+) -> list[DialogueTurn]:
+    messages = [
+        item
+        for item in ctx.items
+        if isinstance(item, llm.ChatMessage)
+        and item.role in ("assistant", "user")
+        and (new_message is None or item.id != new_message.id)
+    ]
+    if new_message is not None:
+        messages.append(new_message)
+    return [
+        DialogueTurn(item.role, item.text_content or "", item.interrupted)
+        for item in messages
+        if item.role in ("assistant", "user")
+        and item.text_content
+        and item.text_content != SYNTHETIC_USER_TURN
+    ]
 
 
 def _dialogue(chat_ctx: llm.ChatContext) -> list[tuple[str, str]]:
@@ -189,6 +211,14 @@ class InterviewerAgent(Agent):
         await self.update_instructions(await self._director.instructions())
         update_ctx_instructions(turn_ctx, instructions=self.instructions, add_if_missing=True)
         note = self._director.user_turn_note(new_message.text_content or "")
+        if note is None:
+            continuation = continuation_note(
+                dialogue_turns(turn_ctx, new_message), self._director.stage
+            )
+            new_message.extra["interview_continuation"] = (
+                continuation.kind if continuation else None
+            )
+            note = continuation.text if continuation else None
         if note:
             turn_ctx.add_message(role="system", content=note)
 

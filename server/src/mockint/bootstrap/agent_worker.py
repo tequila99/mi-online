@@ -32,7 +32,7 @@ from mockint.adapters.postgres.repositories import (
 )
 from mockint.agent.connection import ConnectionWatcher
 from mockint.agent.controls import ControlError, SessionControls
-from mockint.agent.interviewer_agent import HintState, InterviewerAgent
+from mockint.agent.interviewer_agent import HintState, InterviewerAgent, dialogue_turns
 from mockint.agent.plugins.stt import is_permanent
 from mockint.agent.recorder import EndReason, SessionRecorder
 from mockint.agent.session import RecorderBinding, TurnSettings, build_session, finish
@@ -179,21 +179,25 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     # Open every role's connection now, so the first turn does not pay for the handshake.
     reply_llm.prewarm()
     await asyncio.gather(client.get("models", timeout=5), tts_.warm_up(), return_exceptions=True)
+    detector = TranscriptAwareTurnDetector(MultilingualModel(), stt_.pending)
     session = build_session(
         stt_=stt_,
         llm_=reply_llm,
         tts_=tts_,
         vad_=vad_,
-        turn_detector=TranscriptAwareTurnDetector(MultilingualModel(), stt_.pending),
+        turn_detector=detector,
         turns=TurnSettings(
             endpointing_min_s=settings.endpointing_min_s,
+            endpointing_mode=settings.endpointing_mode,
             endpointing_max_s=settings.endpointing_max_s,
             preemptive_generation=settings.preemptive_generation and not practice,
         ),
     )
 
     await recorder.start()
-    binding = RecorderBinding(session, recorder, stt_.pending, refine_turn=stt_.commit_turn)
+    binding = RecorderBinding(
+        session, recorder, stt_.pending, turn_detector=detector, refine_turn=stt_.commit_turn
+    )
 
     async def on_shutdown() -> None:
         await finish(
@@ -330,6 +334,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         recorder=recorder,
         reply=lambda note: session.generate_reply(instructions=note),
         end=end_on_request,
+        dialogue=lambda: dialogue_turns(agent.chat_ctx),
     )
     register_controls(ctx.room.local_participant, controls)
 
