@@ -5,6 +5,14 @@ import type { Platform, PrimaryAction } from '.'
 // Enable only if the Android device check finds the WebView file picker broken.
 export const TELEGRAM_FILE_PICKER_BROKEN = false
 
+const REDRAW_DELAY_MS = 400
+
+export function nudgeColor(hex: string): string {
+  if (!/^#[\da-f]{6}$/i.test(hex)) return hex
+  const blue = parseInt(hex.slice(5), 16)
+  return `${hex.slice(0, 5)}${(blue < 255 ? blue + 1 : blue - 1).toString(16).padStart(2, '0')}`.toLowerCase()
+}
+
 export async function createTelegramPlatform(): Promise<Platform> {
   const sdk = await import('@tma.js/sdk-vue')
   sdk.init()
@@ -44,26 +52,68 @@ export async function createTelegramPlatform(): Promise<Platform> {
   }
   if (viewport.expand.isAvailable()) viewport.expand()
 
+  const launchPlatform = sdk.retrieveLaunchParams().tgWebAppPlatform
+  // Telegram Android's BotButtons.verifyDrawable omits the text drawable, so the label
+  // animation is not redrawn and the old text stays (#23). A 1/255 color shift makes
+  // AnimatedColor invalidate every frame. The legacy BotWebViewMenuContainer is not
+  // covered, but it does not have the bug.
+  const androidRedraw = launchPlatform === 'android'
+  let lastLabel: string | null = null
+  let nudged = false
+  let redrawTimer: ReturnType<typeof setTimeout> | undefined
+  let colorSent = false
+  const buttonColor = () => {
+    colorSent = true
+    // Without a theme color the shift still needs some base, so the default Telegram blue is
+    // sent on purpose: skipping it would leave the label unredrawn. Telegram keeps this color.
+    const base = themeParams.buttonColor() ?? '#2481cc'
+    return (nudged ? nudgeColor(base) : base) as `#${string}`
+  }
+  // Once we send a color, Telegram keeps it, so follow theme changes ourselves.
+  if (androidRedraw && themeParams.isMounted()) {
+    themeParams.buttonColor.sub(() => {
+      if (colorSent && mainButton.setParams.isAvailable()) mainButton.setParams({ bgColor: buttonColor() })
+    })
+  }
+  // ValueAnimator honors the system animator duration scale and AnimatedColor does not,
+  // so at 1.5x or slower this safety redraw may fire before the text animation ends.
+  function scheduleRedraw(label: string): void {
+    clearTimeout(redrawTimer)
+    redrawTimer = setTimeout(() => {
+      if (lastLabel !== label || !mainButton.isVisible() || !mainButton.setParams.isAvailable()) return
+      nudged = !nudged
+      mainButton.setParams({ bgColor: buttonColor() })
+    }, REDRAW_DELAY_MS)
+  }
+
   let unsubscribePrimary: (() => void) | undefined
   function applyPrimary(action: PrimaryAction | null): void {
     unsubscribePrimary?.()
     unsubscribePrimary = undefined
     if (!mainButton.setParams.isAvailable() || !mainButton.onClick.isAvailable()) return
     if (!action) {
+      clearTimeout(redrawTimer)
+      lastLabel = null
       mainButton.setParams({ isVisible: false })
       return
     }
-    mainButton.setParams({
+    const params: Parameters<typeof mainButton.setParams>[0] = {
       text: action.label, isVisible: true, isEnabled: action.enabled, isLoaderVisible: action.loading ?? false,
-    })
+    }
+    if (androidRedraw && action.label !== lastLabel) {
+      nudged = !nudged
+      params.bgColor = buttonColor()
+      scheduleRedraw(action.label)
+    }
+    lastLabel = action.label
+    mainButton.setParams(params)
     if (action.enabled) unsubscribePrimary = mainButton.onClick(action.onClick)
   }
-  // Telegram Android can keep a stale label after back-to-back setup events,
-  // so send only the last state requested within a tick.
+  // Send only the last state requested within a tick to keep setup events few.
   let pendingPrimary: { action: PrimaryAction | null } | undefined
   return {
     kind: 'telegram',
-    isIOS: sdk.retrieveLaunchParams().tgWebAppPlatform === 'ios',
+    isIOS: launchPlatform === 'ios',
     openExternal(url) { sdk.openLink(url) },
     canLogout: false,
     initData: () => raw,
