@@ -5,7 +5,9 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -49,8 +51,30 @@ def _ts(*, nullable: bool = False) -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=None if nullable else _now)
 
 
+FREE_TIER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+class TierRow(Base):
+    __tablename__ = "tier"
+    __table_args__ = (
+        CheckConstraint("daily_minutes > 0", name="daily_minutes_positive"),
+        CheckConstraint("max_session_minutes > 0", name="max_session_minutes_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    name: Mapped[str] = mapped_column(String(128))
+    daily_minutes: Mapped[int] = mapped_column(Integer)
+    max_session_minutes: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _ts()
+
+
 class UserRow(Base):
     __tablename__ = "user"
+    __table_args__ = (CheckConstraint("language IN ('ru', 'en')", name="language_valid"),)
+
+    tier_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tier.id"), nullable=False)
+    language: Mapped[str | None] = mapped_column(String(8))
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     created_at: Mapped[datetime] = _ts()
@@ -74,6 +98,9 @@ class CVRow(Base):
 
 class SessionRow(Base):
     __tablename__ = "session"
+    __table_args__ = (Index("ix_session_user_id_reserved_at", "user_id", "reserved_at"),)
+
+    reserved_at: Mapped[datetime | None] = _ts(nullable=True)
 
     deleted_at: Mapped[datetime | None] = _ts(nullable=True)
 
@@ -223,3 +250,30 @@ class AuthSessionRow(Base):
     )
     refresh_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class TelegramIdentityRow(Base):
+    __tablename__ = "telegram_identity"
+
+    telegram_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("user.id", ondelete="CASCADE"), unique=True
+    )
+    display_name: Mapped[str | None] = mapped_column(String(64))
+    username: Mapped[str | None] = mapped_column(String(32))
+    language_code: Mapped[str | None] = mapped_column(String(35))
+    created_at: Mapped[datetime] = _ts()
+    last_login_at: Mapped[datetime] = _ts()
+
+
+class LoginTicketRow(Base):
+    __tablename__ = "login_ticket"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("user.id", ondelete="CASCADE"), index=True
+    )
+    return_to: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = _ts(nullable=True)

@@ -89,3 +89,59 @@ class ReportSummary(StrictModel):
     cefr: CEFRLevel | None
     partial: bool
     status: Literal["pending", "running", "ready", "failed"]
+
+
+class TierOut(StrictModel):
+    code: str
+    name: str
+    daily_minutes: int
+    max_session_minutes: int
+
+
+class QuotaOut(StrictModel):
+    used_today_min: int
+    remaining_today_min: int
+    allowed_max_min: int
+    resets_at: AwareDatetime
+
+
+class QuotaError(StrictModel):
+    detail: str
+    allowed_max_min: int
+    remaining_today_min: int
+    resets_at: AwareDatetime
+
+
+class MeResponse(StrictModel):
+    user_id: UUID
+    unlimited: bool
+    tier: TierOut | None
+    quota: QuotaOut | None
+    language: Literal["ru", "en"] | None
+
+
+class MeUpdate(StrictModel):
+    language: Literal["ru", "en"]
+
+
+class TicketIssueInput(StrictModel):
+    return_to: str = Field(
+        pattern=r"^(?:/|/cv|/(?:session|reports|cv)/[0-9a-f-]{36})$", max_length=200
+    )
+
+
+class TicketInput(StrictModel):
+    ticket: str = Field(min_length=1, max_length=128, repr=False)
+
+
+class TicketLink(StrictModel):
+    url: str
+    expires_in: int
+
+
+class TicketPreview(StrictModel):
+    display_name: str | None
+
+
+class TicketRedeemed(StrictModel):
+    return_to: str

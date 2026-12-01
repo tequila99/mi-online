@@ -242,7 +242,12 @@ async def test_slow_stt_does_not_hide_following_vad_segments(cancel: bool) -> No
             stream.push_frame(audio)
         stream.end_input()
         async with asyncio.timeout(5):
-            while plugin.pending.count < 2:  # noqa: ASYNC110 - observe the public pending count
+            # pending.begin() and the collector consuming END_OF_SPEECH run in different
+            # tasks. Wait for delivery too, rather than asserting against a racing consumer.
+            while (  # noqa: ASYNC110 - observe public pending count and delivered events
+                plugin.pending.count < 2
+                or sum(e.type == stt.SpeechEventType.END_OF_SPEECH for e in events) < 2
+            ):
                 await asyncio.sleep(0.01)
         # The second onset is delivered even while the first HTTP request is blocked.
         assert sum(e.type == stt.SpeechEventType.START_OF_SPEECH for e in events) == 2

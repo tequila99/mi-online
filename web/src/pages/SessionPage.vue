@@ -12,19 +12,25 @@ import {
   mdiVolumeOff,
 } from '@mdi/js'
 import { useInterval, useQuasar } from 'quasar'
-import { computed, onMounted, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, inject, onMounted, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
 import { api, type SessionSummary } from '@/api/client'
+import BrowserHandoff from '@/components/BrowserHandoff.vue'
 import SpeechActivity from '@/components/SpeechActivity.vue'
 import InterviewHintPanel from '@/components/InterviewHintPanel.vue'
 import { useLiveSession } from '@/composables/live-session'
+import { usePlatform } from '@/composables/platform'
+import { sessionBackKey } from '@/composables/useBackButton'
 import { useInterviewHint } from '@/features/session/useInterviewHint'
+import { useProfileStore } from '@/stores/profile'
 import { formatClock } from '@/shared/format'
 
 const { t } = useI18n()
-
+const platform = usePlatform()
+const inlineBack = !platform.backButton.available
+const sessionBack = inject(sessionBackKey)
 const props = defineProps<{ id: string }>()
 const $q = useQuasar()
 const router = useRouter()
@@ -84,11 +90,35 @@ const speaker = computed(() => live.phase.value !== 'live' ? 'idle'
   : Math.max(...live.agentBands.value) > 0.05 || live.agentSpeaking.value ? 'agent'
     : live.micEnabled.value && (Math.max(...live.userBands.value) > 0.05 || live.userSpeaking.value) ? 'user' : 'idle')
 const inCall = computed(() => ['live', 'reconnecting'].includes(live.phase.value))
+const guardActive = computed(() => inCall.value || live.phase.value === 'connecting')
+let endDialog: ReturnType<typeof $q.dialog> | undefined
+let ending = false
+// Native Back must not leave a starting or running interview: it either asks to end it or waits.
+if (sessionBack) {
+  sessionBack.value = () => {
+    if (inCall.value) confirmEnd()
+    return guardActive.value || ending
+  }
+}
+watch(guardActive, (active, _, onCleanup) => {
+  if (!active) return
+  platform.guardClosing(true)
+  onCleanup(() => platform.guardClosing(false))
+})
+onScopeDispose(() => {
+  endDialog?.hide()
+  if (sessionBack) sessionBack.value = undefined
+})
 const startupExpired = shallowRef(false)
 const waitingForGreeting = computed(() =>
-  !startupExpired.value && !live.error.value && !live.hasAgentSpoken.value &&
+  !startupExpired.value && !live.error.value && !live.fallback.value && !live.needsAudioUnlock.value && !live.hasAgentSpoken.value &&
   ['connecting', 'live', 'reconnecting'].includes(live.phase.value),
 )
+const handoffMessage = computed(() => {
+  const reason = live.fallback.value
+  if (!reason) return t('handoff.ios')
+  return reason === 'device-error' ? t('handoff.voiceUnavailable') : t(`handoff.reason.${reason}`)
+})
 let startupTimer: ReturnType<typeof setTimeout> | undefined
 watch(waitingForGreeting, (waiting) => {
   clearTimeout(startupTimer)
@@ -180,29 +210,36 @@ async function ask(kind: 'repeat'): Promise<void> {
 }
 
 function confirmEnd(): void {
-  $q.dialog({
+  if (endDialog || ending) return
+  endDialog = $q.dialog({
     title: t('session.endQuestion'),
     message: t('session.endHint'),
     cancel: { label: t('session.continue'), flat: true, noCaps: true },
     ok: { label: t('session.end'), color: 'negative', noCaps: true },
   }).onOk(async () => {
-    await live.end()
-    await router.replace({ name: 'report', params: { id: props.id } })
-  })
+    ending = true
+    try {
+      await live.end()
+      await router.replace({ name: 'report', params: { id: props.id } })
+    } finally {
+      ending = false
+    }
+  }).onDismiss(() => { endDialog = undefined })
 }
 
 function goToReport(): void {
+  void useProfileStore().refresh()
   void router.replace({ name: 'report', params: { id: props.id } })
 }
 </script>
 
 <template>
-  <q-layout view="hHh lpR fFf" class="session-layout bg-dark text-white">
-    <q-page-container :inert="waitingForGreeting" :aria-busy="waitingForGreeting">
+  <q-layout view="hHh lpR fFf" class="session-layout bg-dark text-white" :class="{ 'telegram-session': platform.kind === 'telegram' }">
+    <q-page-container :inert="waitingForGreeting ? true : undefined" :aria-busy="waitingForGreeting">
       <q-page class="q-pa-md session-page" :style-fn="() => ({ minHeight: '0' })">
         <div class="full-width row items-center justify-between">
           <q-btn
-            v-if="!inCall"
+            v-if="!inCall && inlineBack"
             flat
             no-caps
             color="white"
@@ -221,6 +258,12 @@ function goToReport(): void {
           <div v-if="startupExpired && !live.hasAgentSpoken.value" class="text-warning text-center" role="alert">
             {{ t('session.greetingTimeout') }}
           </div>
+          <BrowserHandoff
+            v-if="platform.kind === 'telegram' && (live.fallback.value || (platform.isIOS && live.phase.value === 'idle'))"
+            :return-to="`/session/${props.id}`"
+            :message="handoffMessage"
+          />
+          <q-btn v-if="live.needsAudioUnlock.value" outline :label="t('handoff.unlock')" @click="live.unlockAudio" />
           <div v-if="live.error.value" class="text-negative text-center" role="alert">
             {{ live.error.value }}
           </div>
@@ -358,13 +401,19 @@ function goToReport(): void {
 .session-page {
   max-width: 560px;
   margin: 0 auto;
-  height: 100dvh;
+  height: var(--tg-viewport-stable-height, 100dvh);
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   gap: 12px;
   overflow: hidden;
   padding-inline: clamp(20px, 5vw, 32px);
-  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-top: max(16px, var(--app-session-safe-top, 0px));
+  padding-bottom: max(16px, env(safe-area-inset-bottom), var(--app-session-safe-bottom, 0px));
+}
+
+.telegram-session .session-page {
+  --app-session-safe-top: max(env(safe-area-inset-top, 0px), var(--app-tg-top));
+  --app-session-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--app-tg-bottom));
 }
 
 .volume-control {
@@ -454,7 +503,8 @@ function goToReport(): void {
 @media (max-height: 500px) {
   .session-page {
     gap: 6px;
-    padding-block: 8px;
+    padding-top: max(8px, var(--app-session-safe-top, 0px));
+    padding-bottom: max(8px, var(--app-session-safe-bottom, 0px));
   }
   .session-status {
     padding-top: 4px;

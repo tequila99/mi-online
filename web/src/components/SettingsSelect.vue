@@ -3,6 +3,7 @@ import { mdiCheck, mdiChevronDown } from '@mdi/js'
 import { computed, shallowRef } from 'vue'
 
 const props = defineProps<{
+  disabled?: boolean
   label: string
   options: { label: string; value: Value }[]
 }>()
@@ -19,6 +20,7 @@ function choose(option: Value): void {
 <template>
   <template v-if="$q.screen.lt.sm || $q.platform.is.mobile">
     <q-btn
+      :disable="disabled"
       outline no-caps class="settings-trigger"
       aria-haspopup="dialog" :aria-expanded="open"
       @click="open = true"
@@ -36,7 +38,7 @@ function choose(option: Value): void {
           <q-item
             v-for="option in options" :key="option.value"
             tag="button" type="button" class="settings-option full-width text-left"
-            clickable :active="option.value === value" :aria-pressed="option.value === value"
+            clickable :disable="disabled" :active="option.value === value" :aria-pressed="option.value === value"
             @click="choose(option.value)"
           >
             <q-item-section>{{ option.label }}</q-item-section>
@@ -48,7 +50,7 @@ function choose(option: Value): void {
       </q-card>
     </q-dialog>
   </template>
-  <q-select v-else v-model="value" behavior="menu" outlined emit-value map-options :options="options" :label="label" />
+  <q-select v-else v-model="value" :disable="disabled" behavior="menu" outlined emit-value map-options :options="options" :label="label" />
 </template>
 
 <style scoped>

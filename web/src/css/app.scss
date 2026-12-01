@@ -22,6 +22,8 @@ h6,
 }
 
 body {
+  --app-tg-top: max(var(--tg-viewport-safe-area-inset-top, 0px), var(--tg-viewport-content-safe-area-inset-top, 0px));
+  --app-tg-bottom: max(var(--tg-viewport-safe-area-inset-bottom, 0px), var(--tg-viewport-content-safe-area-inset-bottom, 0px));
   --app-header-height: 61px;
   --app-page-max-width: 780px;
   --app-page-padding: clamp(16px, 4vw, 32px);
@@ -62,9 +64,16 @@ body.body--dark {
   border-bottom: 1px solid var(--app-border);
 }
 
+.telegram-layout {
+  --app-header-inset: max(env(safe-area-inset-top, 0px), var(--app-tg-top));
+  --app-header-height: calc(61px + var(--app-header-inset));
+
+  .app-header { padding-top: var(--app-header-inset); }
+}
+
 .app-footer {
   border-top: 1px solid var(--app-border);
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--app-tg-bottom));
 }
 
 .app-footer .q-tab--active {
@@ -72,7 +81,7 @@ body.body--dark {
 }
 
 .app-toolbar {
-  min-height: calc(var(--app-header-height) - 1px);
+  min-height: 60px;
   gap: 8px;
 }
 

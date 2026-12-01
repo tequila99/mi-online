@@ -2,6 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field
 
 from mockint.api.deps import ACCESS_COOKIE, ServicesDep, is_admin
@@ -61,8 +62,14 @@ def configured_auth(request: Request, services: ServicesDep) -> AuthService:
 AuthDep = Annotated[AuthService, Depends(configured_auth)]
 
 
-def _cookie_response(auth: AuthService, tokens: tuple[str, str]) -> Response:
-    response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+def _cookie_response(
+    auth: AuthService, tokens: tuple[str, str], body: dict[str, str] | None = None
+) -> Response:
+    response = (
+        JSONResponse(body, headers={"Cache-Control": "no-store"})
+        if body is not None
+        else Response(status_code=204, headers={"Cache-Control": "no-store"})
+    )
     access, refresh = tokens
     response.set_cookie(
         ACCESS_COOKIE,
