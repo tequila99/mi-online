@@ -175,3 +175,32 @@ def test_director_is_over_after_the_duration(minutes: int) -> None:
     clock.now += minutes * 60
     assert director.is_over
     assert director.remaining_s == 0
+
+
+@pytest.mark.parametrize("stage", list(InterviewStage))
+def test_unclear_speech_on_every_stage(stage: InterviewStage) -> None:
+    prompt = build_instructions(_config(), stage)
+    assert "assume a speech-recognition error" in prompt
+    assert "If the candidate speaks any other language" not in prompt
+    if stage is InterviewStage.WRAP_UP:
+        assert "answer or acknowledge it" in prompt
+        assert "feedback will follow" not in prompt
+
+
+def test_repeat_note_names_the_question() -> None:
+    director = InterviewDirector(_config(), clock=Clock())
+    assert '"How did you test it?"' in director.request_note(
+        "repeat", last_question="How did you test it?"
+    )
+
+
+def test_repeat_after_interview_questions_does_not_name_an_old_question() -> None:
+    clock = Clock()
+    director = InterviewDirector(_config(duration_min=15), clock=clock)
+    director.start()
+    clock.now += 15 * 60 - 1
+    while director.tick() is not None:
+        pass
+    assert director.stage in (InterviewStage.CANDIDATE_QUESTIONS, InterviewStage.WRAP_UP)
+    note = director.request_note("repeat", last_question="How did you test it?")
+    assert "How did you test it?" not in note

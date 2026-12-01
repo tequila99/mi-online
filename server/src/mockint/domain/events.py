@@ -56,6 +56,8 @@ class UserTurnPayload(TolerantModel):
     audio_key: str | None = None
     started_ms: int = Field(ge=0, description="Offset from the session start")
     ended_ms: int = Field(ge=0)
+    speech_started_ms: int | None = None
+    speech_ended_ms: int | None = None
 
     @model_validator(mode="after")
     def _check_timing(self) -> Self:
@@ -68,6 +70,7 @@ class UserTurnPayload(TolerantModel):
 
 
 class AgentTurnPayload(TolerantModel):
+    started_ms: int | None = None
     text: str
     audio_key: str | None = None
     interrupted: bool = False
@@ -84,6 +87,9 @@ class UserRequestPayload(TolerantModel):
 class MetricsPayload(TolerantModel):
     """Per-turn latency breakdown, all in milliseconds."""
 
+    recovery_note: bool | None = None
+    eou_probability: float | None = None
+    eou_reason: Literal["pending", "model"] | None = None
     turn_seq: int | None = None
     end_of_turn_ms: float | None = None
     stt_ms: float | None = None

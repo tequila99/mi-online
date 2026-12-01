@@ -26,6 +26,8 @@ FIELDS = ("total_ms", "end_of_turn_ms", "stt_ms", "llm_ttft_ms", "tts_ttfb_ms")
 class Sample:
     metrics: list[MetricsEvent] = field(default_factory=list)
     long_answers: int = 0
+    early_entries: int = 0
+    timed_interruptions: int = 0
 
 
 def collect(paths: Iterable[Path]) -> Sample:
@@ -35,7 +37,32 @@ def collect(paths: Iterable[Path]) -> Sample:
         metrics = [e for e in events if isinstance(e, MetricsEvent)]
         sample.metrics.extend(metrics[1:])  # skip the greeting
         sample.long_answers += sum(1 for ms in answer_lengths_ms(events) if ms >= LONG_ANSWER_MS)
+        early, timed = early_entries(events)
+        sample.early_entries += early
+        sample.timed_interruptions += timed
     return sample
+
+
+def early_entries(events: Iterable[object]) -> tuple[int, int]:
+    early = timed = 0
+    previous_user_end = None
+    interrupted_start = None
+    for event in events:
+        if isinstance(event, AgentTurnEvent):
+            interrupted_start = event.payload.started_ms if event.payload.interrupted else None
+        elif isinstance(event, UserTurnEvent):
+            if (
+                interrupted_start is not None
+                and previous_user_end is not None
+                and event.payload.speech_started_ms is not None
+            ):
+                pause = interrupted_start - previous_user_end
+                resume = event.payload.speech_started_ms - interrupted_start
+                timed += 1
+                early += 0 <= pause < 2000 and 0 <= resume < 1500
+            previous_user_end = event.payload.speech_ended_ms
+            interrupted_start = None
+    return early, timed
 
 
 def answer_lengths_ms(events: Iterable[object]) -> list[int]:
@@ -75,7 +102,21 @@ def report(sample: Sample) -> tuple[str, bool]:
             )
     lines.append(f"long answers (>= {LONG_ANSWER_MS // 1000} s): {sample.long_answers}")
 
+    lines.append(
+        f"early entries: {sample.early_entries}/{sample.timed_interruptions} timed interruptions"
+    )
+
     totals = [r.payload.total_ms for r in rows if r.payload.total_ms is not None]
+    recovery_totals = [
+        row.payload.total_ms
+        for row in rows
+        if row.payload.recovery_note and row.payload.total_ms is not None
+    ]
+    if recovery_totals:
+        lines.append(
+            f"recovery note total_ms: n={len(recovery_totals)}, "
+            f"p50={percentile(recovery_totals, 50):.0f}, p95={percentile(recovery_totals, 95):.0f}"
+        )
     missing = []
     if len(totals) < MIN_TURNS:
         missing.append(f"{len(totals)}/{MIN_TURNS} replies")

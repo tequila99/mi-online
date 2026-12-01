@@ -33,12 +33,14 @@ class SessionControls:
         recorder: SessionRecorder,
         reply: Callable[[str], object],
         end: Callable[[], Awaitable[None]],
+        last_question: Callable[[], str | None] | None = None,
     ) -> None:
         self._candidate = candidate_identity
         self._director = director
         self._recorder = recorder
         self._reply = reply
         self._end = end
+        self._last_question = last_question
 
     def _check_caller(self, caller_identity: str) -> None:
         if caller_identity != self._candidate:
@@ -52,7 +54,8 @@ class SessionControls:
         except ValidationError as exc:
             raise ControlError("unknown request") from exc
         self._recorder.on_user_request(kind)
-        self._reply(self._director.request_note(kind))
+        question = self._last_question() if self._last_question is not None else None
+        self._reply(self._director.request_note(kind, last_question=question))
         return "ok"
 
     async def end(self, caller_identity: str) -> str:

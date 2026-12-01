@@ -660,6 +660,8 @@ export interface components {
              * @description Unicode code point offset in text
              */
             interrupted_at_char?: number | null;
+            /** Started Ms */
+            started_ms?: number | null;
             /** Text */
             text: string;
         };
@@ -865,12 +867,31 @@ export interface components {
             /** Cv Id */
             cv_id?: string | null;
         };
+        /** DiagnosticConfig */
+        DiagnosticConfig: {
+            /** Duration Min */
+            duration_min: number;
+            /** Language Level */
+            language_level: string;
+            /** Mode */
+            mode: string;
+            /** Scope */
+            scope: string[];
+            /** Tech Level */
+            tech_level: string;
+        };
         /** DiagnosticEvent */
         DiagnosticEvent: {
             /** Connection State */
             connection_state?: string | null;
             /** End Reason */
             end_reason?: string | null;
+            /** Ended Ms */
+            ended_ms?: number | null;
+            /** Eou Probability */
+            eou_probability?: number | null;
+            /** Eou Reason */
+            eou_reason?: ("pending" | "model") | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Component */
@@ -882,12 +903,22 @@ export interface components {
             latency?: components["schemas"]["Latency"] | null;
             /** Offset Ms */
             offset_ms: number;
+            /** Recovery Note */
+            recovery_note?: boolean | null;
             /** Request Kind */
             request_kind?: string | null;
             /** Seq */
             seq: number;
+            /** Speech Ended Ms */
+            speech_ended_ms?: number | null;
+            /** Speech Started Ms */
+            speech_started_ms?: number | null;
+            /** Spoken Chars */
+            spoken_chars?: number | null;
             /** Stage Reason */
             stage_reason?: string | null;
+            /** Started Ms */
+            started_ms?: number | null;
             /** To Stage */
             to_stage?: string | null;
             /** Turn Seq */
@@ -1181,8 +1212,14 @@ export interface components {
         MetricsPayload: {
             /** End Of Turn Ms */
             end_of_turn_ms?: number | null;
+            /** Eou Probability */
+            eou_probability?: number | null;
+            /** Eou Reason */
+            eou_reason?: ("pending" | "model") | null;
             /** Llm Ttft Ms */
             llm_ttft_ms?: number | null;
+            /** Recovery Note */
+            recovery_note?: boolean | null;
             /** Stt Ms */
             stt_ms?: number | null;
             /** Total Ms */
@@ -1437,6 +1474,7 @@ export interface components {
         };
         /** SessionDiagnostics */
         SessionDiagnostics: {
+            config?: components["schemas"]["DiagnosticConfig"] | null;
             /** End Reason */
             end_reason: string | null;
             /** Events */
@@ -1814,6 +1852,10 @@ export interface components {
             ended_ms: number;
             /** Language */
             language: string;
+            /** Speech Ended Ms */
+            speech_ended_ms?: number | null;
+            /** Speech Started Ms */
+            speech_started_ms?: number | null;
             /**
              * Started Ms
              * @description Offset from the session start

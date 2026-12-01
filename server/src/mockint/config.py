@@ -101,6 +101,7 @@ class Settings(BaseSettings):
     # Only HTTP request audio is resampled; recording and word timebases stay intact.
     stt_request_sample_rate: Literal[0, 16000, 24000, 48000] = 16000
     vad_min_silence_s: float = 0.2
+    endpointing_mode: Literal["fixed", "dynamic"] = "fixed"
     endpointing_min_s: float = 0.5
     endpointing_max_s: float = 3.0
     preemptive_generation: bool = True

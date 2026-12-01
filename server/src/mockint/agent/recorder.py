@@ -59,6 +59,9 @@ class UserMessage:
     stopped_speaking_at: float | None = None
     end_of_turn_delay: float | None = None
     transcription_delay: float | None = None
+    recovery_note: bool | None = None
+    eou_probability: float | None = None
+    eou_reason: Literal["pending", "model"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +73,7 @@ class AgentMessage:
     e2e_latency: float | None = None
     llm_ttft: float | None = None
     tts_ttfb: float | None = None
+    started_speaking_at: float | None = None
 
 
 class SessionRecorder:
@@ -175,7 +179,7 @@ class SessionRecorder:
             taken = [s for s in self._pending if s.speech_end_wall <= cutoff]
             self._pending = [s for s in self._pending if s.speech_end_wall > cutoff]
         self._last_user = msg
-        self._emit_user_turn(taken, fallback_text=msg.text)
+        self._emit_user_turn(taken, fallback_text=msg.text, committed=msg)
 
     def on_agent_message(self, msg: AgentMessage) -> None:
         if self._closed:
@@ -185,6 +189,11 @@ class SessionRecorder:
                 **self._envelope(),
                 payload=AgentTurnPayload(
                     text=msg.text,
+                    started_ms=(
+                        self._offset_ms(msg.started_speaking_at)
+                        if msg.started_speaking_at is not None
+                        else None
+                    ),
                     interrupted=msg.interrupted,
                     interrupted_at_char=len(msg.text) if msg.interrupted else None,
                 ),
@@ -193,6 +202,9 @@ class SessionRecorder:
         user = self._last_user
         payload = MetricsPayload(
             turn_seq=self._last_user_seq,
+            recovery_note=user.recovery_note if user else None,
+            eou_probability=user.eou_probability if user else None,
+            eou_reason=user.eou_reason if user else None,
             end_of_turn_ms=_ms(user.end_of_turn_delay if user else None),
             stt_ms=_ms(user.transcription_delay if user else None),
             llm_ttft_ms=_ms(msg.llm_ttft),
@@ -252,8 +264,16 @@ class SessionRecorder:
     def _emit(self, event: SessionEvent, blob: tuple[str, bytes] | None = None) -> None:
         self._queue.put_nowait((event, blob))
 
-    def _emit_user_turn(self, segments: list[Segment], *, fallback_text: str) -> None:
+    def _emit_user_turn(
+        self, segments: list[Segment], *, fallback_text: str, committed: UserMessage | None = None
+    ) -> None:
         segments = sorted(segments, key=lambda s: s.start_wall)
+        speech_bounds: dict[str, int] = {}
+        if committed is not None:
+            if committed.started_speaking_at is not None:
+                speech_bounds["speech_started_ms"] = self._offset_ms(committed.started_speaking_at)
+            if committed.stopped_speaking_at is not None:
+                speech_bounds["speech_ended_ms"] = self._offset_ms(committed.stopped_speaking_at)
         if not segments:
             # LiveKit sometimes commits a second user message repeating the tail of the
             # previous one after its audio was already recorded; keep only new text.
@@ -265,6 +285,7 @@ class SessionRecorder:
                 language=self._config.interview_language,
                 started_ms=now,
                 ended_ms=now,
+                **speech_bounds,
             )
             event = UserTurnEvent(**self._envelope(), payload=payload)
             self._last_user_seq = event.seq
@@ -288,6 +309,7 @@ class SessionRecorder:
             audio_key=audio_key,
             started_ms=started_ms,
             ended_ms=ended_ms,
+            **speech_bounds,
         )
         event = UserTurnEvent(**envelope, payload=payload)
         self._last_user_seq = event.seq

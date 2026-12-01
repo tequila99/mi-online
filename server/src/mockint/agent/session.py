@@ -6,7 +6,7 @@ import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from livekit.agents import Agent, AgentSession, llm, stt, tts, vad
 from livekit.agents.voice.events import (
@@ -20,6 +20,7 @@ from livekit.agents.voice.turn import TurnHandlingOptions
 from mockint.agent.plugins.stt import PendingSegments
 from mockint.agent.recorder import AgentMessage, EndReason, SessionRecorder, UserMessage
 from mockint.agent.segment import Segment
+from mockint.agent.turn_detection import TranscriptAwareTurnDetector
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ class TurnSettings:
     endpointing_min_s: float
     endpointing_max_s: float
     preemptive_generation: bool
+    endpointing_mode: Literal["fixed", "dynamic"] = "fixed"
 
 
 def build_session(
@@ -54,6 +56,7 @@ def build_session(
     turn_handling: TurnHandlingOptions = {
         "turn_detection": turn_detector,  # type: ignore[typeddict-item]
         "endpointing": {
+            "mode": turns.endpointing_mode,
             "min_delay": turns.endpointing_min_s,
             "max_delay": turns.endpointing_max_s,
         },
@@ -81,11 +84,13 @@ class RecorderBinding:
         recorder: SessionRecorder,
         pending: PendingSegments,
         *,
+        turn_detector: TranscriptAwareTurnDetector | None = None,
         refine_turn: Callable[[float | None], list[Segment]] | None = None,
     ) -> None:
         self._recorder = recorder
         self._pending = pending
         self._refine_turn = refine_turn
+        self._turn_detector = turn_detector
         self._chain: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._chain.set_result(None)
         session.on("conversation_item_added", self._on_item)
@@ -114,7 +119,14 @@ class RecorderBinding:
         metrics = item.metrics or {}
         text = item.text_content or ""
         if item.role == "user":
+            detector = self._turn_detector
+            decision = detector.last_decision if detector is not None else None
+            if detector is not None:
+                detector.begin_turn()
             msg = UserMessage(
+                recovery_note=item.extra.get("interview_recovery_note"),
+                eou_probability=decision[0] if decision else None,
+                eou_reason=decision[1] if decision else None,
                 text=text,
                 started_speaking_at=metrics.get("started_speaking_at"),
                 stopped_speaking_at=metrics.get("stopped_speaking_at"),
@@ -140,6 +152,7 @@ class RecorderBinding:
             agent_msg = AgentMessage(
                 text=text,
                 interrupted=item.interrupted,
+                started_speaking_at=metrics.get("started_speaking_at"),
                 e2e_latency=metrics.get("e2e_latency"),
                 llm_ttft=metrics.get("llm_node_ttft"),
                 tts_ttfb=metrics.get("tts_node_ttfb"),

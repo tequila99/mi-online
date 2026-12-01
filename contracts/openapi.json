@@ -87,6 +87,17 @@
             "description": "Unicode code point offset in text",
             "title": "Interrupted At Char"
           },
+          "started_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started Ms"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -546,6 +557,43 @@
         "title": "CreateSessionRequest",
         "type": "object"
       },
+      "DiagnosticConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_min": {
+            "title": "Duration Min",
+            "type": "integer"
+          },
+          "language_level": {
+            "title": "Language Level",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "scope": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scope",
+            "type": "array"
+          },
+          "tech_level": {
+            "title": "Tech Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "duration_min",
+          "language_level",
+          "tech_level",
+          "mode",
+          "scope"
+        ],
+        "title": "DiagnosticConfig",
+        "type": "object"
+      },
       "DiagnosticEvent": {
         "additionalProperties": false,
         "properties": {
@@ -570,6 +618,43 @@
               }
             ],
             "title": "End Reason"
+          },
+          "ended_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended Ms"
+          },
+          "eou_probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eou Probability"
+          },
+          "eou_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "model"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eou Reason"
           },
           "error_code": {
             "anyOf": [
@@ -629,6 +714,17 @@
             "title": "Offset Ms",
             "type": "integer"
           },
+          "recovery_note": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Note"
+          },
           "request_kind": {
             "anyOf": [
               {
@@ -644,6 +740,39 @@
             "title": "Seq",
             "type": "integer"
           },
+          "speech_ended_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Ended Ms"
+          },
+          "speech_started_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Started Ms"
+          },
+          "spoken_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spoken Chars"
+          },
           "stage_reason": {
             "anyOf": [
               {
@@ -654,6 +783,17 @@
               }
             ],
             "title": "Stage Reason"
+          },
+          "started_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started Ms"
           },
           "to_stage": {
             "anyOf": [
@@ -1409,6 +1549,32 @@
             ],
             "title": "End Of Turn Ms"
           },
+          "eou_probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eou Probability"
+          },
+          "eou_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "model"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eou Reason"
+          },
           "llm_ttft_ms": {
             "anyOf": [
               {
@@ -1419,6 +1585,17 @@
               }
             ],
             "title": "Llm Ttft Ms"
+          },
+          "recovery_note": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Note"
           },
           "stt_ms": {
             "anyOf": [
@@ -2040,6 +2217,16 @@
       "SessionDiagnostics": {
         "additionalProperties": false,
         "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "end_reason": {
             "anyOf": [
               {
@@ -2811,6 +2998,28 @@
             "pattern": "^[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*$",
             "title": "Language",
             "type": "string"
+          },
+          "speech_ended_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Ended Ms"
+          },
+          "speech_started_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Started Ms"
           },
           "started_ms": {
             "description": "Offset from the session start",
