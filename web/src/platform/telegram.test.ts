@@ -120,6 +120,11 @@ it('shifts the Android main button color on a label change so Telegram redraws i
   vi.advanceTimersByTime(400)
   expect(setups).toEqual([expect.objectContaining({ text: 'A', color: b.color })])
 
+  // A theme change keeps the shift parity and moves the button to the new theme color.
+  setups.length = 0
+  emitEvent('theme_changed', { theme_params: { button_color: '#112233' } })
+  expect(setups).toEqual([expect.objectContaining({ text: 'A', color: b.color === '#2481cc' ? '#112233' : '#112234' })])
+
   await show('C')
   platform.primaryAction.set(null)
   await Promise.resolve()

@@ -61,9 +61,17 @@ export async function createTelegramPlatform(): Promise<Platform> {
   let lastLabel: string | null = null
   let nudged = false
   let redrawTimer: ReturnType<typeof setTimeout> | undefined
+  let colorSent = false
   const buttonColor = () => {
+    colorSent = true
     const base = themeParams.buttonColor() ?? '#2481cc'
     return (nudged ? nudgeColor(base) : base) as `#${string}`
+  }
+  // Once we send a color, Telegram keeps it, so follow theme changes ourselves.
+  if (androidRedraw && themeParams.isMounted()) {
+    themeParams.buttonColor.sub(() => {
+      if (colorSent && mainButton.setParams.isAvailable()) mainButton.setParams({ bgColor: buttonColor() })
+    })
   }
   // ValueAnimator honors the system animator duration scale and AnimatedColor does not,
   // so at 1.5x or slower this safety redraw may fire before the text animation ends.
