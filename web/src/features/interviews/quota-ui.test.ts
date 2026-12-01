@@ -110,5 +110,6 @@ it('replaces the list action with Start in Telegram and restores it when the dia
   await nextTick()
   expect(current()?.enabled).toBe(false)
   wrapper.unmount()
+  await nextTick()
   expect(current()).toBeNull()
 })

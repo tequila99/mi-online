@@ -1,6 +1,6 @@
 import { shallowRef } from 'vue'
 
-import type { Platform } from '.'
+import type { Platform, PrimaryAction } from '.'
 
 // Enable only if the Android device check finds the WebView file picker broken.
 export const TELEGRAM_FILE_PICKER_BROKEN = false
@@ -45,6 +45,22 @@ export async function createTelegramPlatform(): Promise<Platform> {
   if (viewport.expand.isAvailable()) viewport.expand()
 
   let unsubscribePrimary: (() => void) | undefined
+  function applyPrimary(action: PrimaryAction | null): void {
+    unsubscribePrimary?.()
+    unsubscribePrimary = undefined
+    if (!mainButton.setParams.isAvailable() || !mainButton.onClick.isAvailable()) return
+    if (!action) {
+      mainButton.setParams({ isVisible: false })
+      return
+    }
+    mainButton.setParams({
+      text: action.label, isVisible: true, isEnabled: action.enabled, isLoaderVisible: action.loading ?? false,
+    })
+    if (action.enabled) unsubscribePrimary = mainButton.onClick(action.onClick)
+  }
+  // Telegram Android can keep a stale label after back-to-back setup events,
+  // so send only the last state requested within a tick.
+  let pendingPrimary: { action: PrimaryAction | null } | undefined
   return {
     kind: 'telegram',
     isIOS: sdk.retrieveLaunchParams().tgWebAppPlatform === 'ios',
@@ -69,17 +85,14 @@ export async function createTelegramPlatform(): Promise<Platform> {
     primaryAction: {
       available: mainButton.setParams.isAvailable() && mainButton.onClick.isAvailable(),
       set(action) {
-        unsubscribePrimary?.()
-        unsubscribePrimary = undefined
-        if (!mainButton.setParams.isAvailable() || !mainButton.onClick.isAvailable()) return
-        if (!action) {
-          mainButton.setParams({ isVisible: false })
-          return
-        }
-        mainButton.setParams({
-          text: action.label, isVisible: true, isEnabled: action.enabled, isLoaderVisible: action.loading ?? false,
+        const scheduled = pendingPrimary !== undefined
+        pendingPrimary = { action }
+        if (scheduled) return
+        queueMicrotask(() => {
+          const next = pendingPrimary!.action
+          pendingPrimary = undefined
+          applyPrimary(next)
         })
-        if (action.enabled) unsubscribePrimary = mainButton.onClick(action.onClick)
       },
     },
     haptics: {
