@@ -10,8 +10,12 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute(sa.text("UPDATE tier SET daily_minutes = 15 WHERE code = 'free' AND daily_minutes = 10"))
+    op.execute(
+        sa.text("UPDATE tier SET daily_minutes = 15 WHERE code = 'free' AND daily_minutes = 10")
+    )
 
 
 def downgrade() -> None:
-    op.execute(sa.text("UPDATE tier SET daily_minutes = 10 WHERE code = 'free' AND daily_minutes = 15"))
+    op.execute(
+        sa.text("UPDATE tier SET daily_minutes = 10 WHERE code = 'free' AND daily_minutes = 15")
+    )
