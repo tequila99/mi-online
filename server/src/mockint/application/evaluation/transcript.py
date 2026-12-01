@@ -60,7 +60,8 @@ def build_transcript(events: Sequence[StoredEvent]) -> InterviewTranscript:
                     cut_off = text or cut_off
             elif text:
                 cut_off = None
-                last_question = complete_question(text) or last_question
+                # A finished reply is the question even without "?": "Design a retry strategy."
+                last_question = text
         elif isinstance(event, UserTurnEvent):
             text = event.payload.text.strip()
             if text:

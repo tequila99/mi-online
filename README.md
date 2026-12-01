@@ -82,6 +82,7 @@ refresh-токен меняется, при выходе сессия отзыв
 | `make worker` | Воркер оценки на хосте (в Docker то же делает сервис `worker`): берёт из очереди Postgres завершённые сессии и строит отчёты |
 | `make eval-golden ARGS="--only <id>"` | Регрессия промптов оценщика на размеченных транскриптах `server/tests/golden` с реальными моделями (платные запросы Groq) |
 | `make interview-text ARGS="--minutes 15 --speed 30"` | Интервьюер в терминале без голоса, для отладки промптов и сценария |
+| `make interview-text ARGS="--replay cases.json --runs 5"` | Ответы интервьюера на записанные диалоги с заметкой о перебивании и без неё |
 | `make latency SESSIONS="data/blobs/sessions/*/events.jsonl"` | p50/p95 задержки и вердикт по гейту S1 |
 
 После изменения Pydantic-моделей API нужно выполнить `make contracts`, иначе `make check` упадёт.

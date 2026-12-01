@@ -5,13 +5,14 @@ candidate may call them; anyone else in the room is refused.
 """
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 
 from mockint.agent.recorder import SessionRecorder
 from mockint.application.director import InterviewDirector, RequestKind
+from mockint.application.turn_recovery import DialogueTurn
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +34,14 @@ class SessionControls:
         recorder: SessionRecorder,
         reply: Callable[[str], object],
         end: Callable[[], Awaitable[None]],
-        last_question: Callable[[], str | None] | None = None,
+        dialogue: Callable[[], Sequence[DialogueTurn]] | None = None,
     ) -> None:
         self._candidate = candidate_identity
         self._director = director
         self._recorder = recorder
         self._reply = reply
         self._end = end
-        self._last_question = last_question
+        self._dialogue = dialogue
 
     def _check_caller(self, caller_identity: str) -> None:
         if caller_identity != self._candidate:
@@ -54,8 +55,8 @@ class SessionControls:
         except ValidationError as exc:
             raise ControlError("unknown request") from exc
         self._recorder.on_user_request(kind)
-        question = self._last_question() if self._last_question is not None else None
-        self._reply(self._director.request_note(kind, last_question=question))
+        dialogue = self._dialogue() if self._dialogue is not None else ()
+        self._reply(self._director.request_note(kind, dialogue=dialogue))
         return "ok"
 
     async def end(self, caller_identity: str) -> str:

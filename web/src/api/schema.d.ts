@@ -875,8 +875,8 @@ export interface components {
             language_level: string;
             /** Mode */
             mode: string;
-            /** Scope */
-            scope: string[];
+            /** Scope Size */
+            scope_size: number;
             /** Tech Level */
             tech_level: string;
         };
@@ -884,6 +884,8 @@ export interface components {
         DiagnosticEvent: {
             /** Connection State */
             connection_state?: string | null;
+            /** Continuation */
+            continuation?: ("interrupted" | "split") | null;
             /** End Reason */
             end_reason?: string | null;
             /** Ended Ms */
@@ -903,8 +905,6 @@ export interface components {
             latency?: components["schemas"]["Latency"] | null;
             /** Offset Ms */
             offset_ms: number;
-            /** Recovery Note */
-            recovery_note?: boolean | null;
             /** Request Kind */
             request_kind?: string | null;
             /** Seq */
@@ -1210,6 +1210,8 @@ export interface components {
          * @description Per-turn latency breakdown, all in milliseconds.
          */
         MetricsPayload: {
+            /** Continuation */
+            continuation?: ("interrupted" | "split") | null;
             /** End Of Turn Ms */
             end_of_turn_ms?: number | null;
             /** Eou Probability */
@@ -1218,8 +1220,6 @@ export interface components {
             eou_reason?: ("pending" | "model") | null;
             /** Llm Ttft Ms */
             llm_ttft_ms?: number | null;
-            /** Recovery Note */
-            recovery_note?: boolean | null;
             /** Stt Ms */
             stt_ms?: number | null;
             /** Total Ms */

@@ -12,13 +12,24 @@ import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import get_args
 
-from mockint.domain.events import AgentTurnEvent, MetricsEvent, UserTurnEvent, parse_event
+from mockint.domain.events import (
+    AgentTurnEvent,
+    ContinuationKind,
+    MetricsEvent,
+    UserTurnEvent,
+    parse_event,
+)
 
 GATE_P50_MS = 1500.0
 MIN_TURNS = 20
 MIN_LONG_ANSWERS = 5
 LONG_ANSWER_MS = 30_000
+# An early entry: the interviewer spoke within EARLY_PAUSE_MS of the candidate's last word
+# and was cut off by the candidate resuming within EARLY_RESUME_MS.
+EARLY_PAUSE_MS = 2000
+EARLY_RESUME_MS = 1500
 FIELDS = ("total_ms", "end_of_turn_ms", "stt_ms", "llm_ttft_ms", "tts_ttfb_ms")
 
 
@@ -59,7 +70,7 @@ def early_entries(events: Iterable[object]) -> tuple[int, int]:
                 pause = interrupted_start - previous_user_end
                 resume = event.payload.speech_started_ms - interrupted_start
                 timed += 1
-                early += 0 <= pause < 2000 and 0 <= resume < 1500
+                early += 0 <= pause < EARLY_PAUSE_MS and 0 <= resume < EARLY_RESUME_MS
             previous_user_end = event.payload.speech_ended_ms
             interrupted_start = None
     return early, timed
@@ -107,16 +118,17 @@ def report(sample: Sample) -> tuple[str, bool]:
     )
 
     totals = [r.payload.total_ms for r in rows if r.payload.total_ms is not None]
-    recovery_totals = [
-        row.payload.total_ms
-        for row in rows
-        if row.payload.recovery_note and row.payload.total_ms is not None
-    ]
-    if recovery_totals:
-        lines.append(
-            f"recovery note total_ms: n={len(recovery_totals)}, "
-            f"p50={percentile(recovery_totals, 50):.0f}, p95={percentile(recovery_totals, 95):.0f}"
-        )
+    for kind in get_args(ContinuationKind):
+        noted = [
+            row.payload.total_ms
+            for row in rows
+            if row.payload.continuation == kind and row.payload.total_ms is not None
+        ]
+        if noted:
+            lines.append(
+                f"{kind} note total_ms: n={len(noted)}, "
+                f"p50={percentile(noted, 50):.0f}, p95={percentile(noted, 95):.0f}"
+            )
     missing = []
     if len(totals) < MIN_TURNS:
         missing.append(f"{len(totals)}/{MIN_TURNS} replies")

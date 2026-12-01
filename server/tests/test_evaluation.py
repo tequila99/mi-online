@@ -80,6 +80,15 @@ def test_question_heard_before_interruption_becomes_the_question() -> None:
     assert answer.cut_off == "Think about"
 
 
+def test_finished_reply_without_question_mark_is_the_question() -> None:
+    events = fixture_events()
+    full = next(event for event in events if isinstance(event, AgentTurnEvent))
+    text = "Imagine a queue with millions of messages. Design a retry strategy."
+    payload = full.payload.model_copy(update={"text": text})
+    events[events.index(full)] = full.model_copy(update={"payload": payload})
+    assert build_transcript(events).answers[0].question == text
+
+
 def test_transcript_is_partial_without_wrap_up() -> None:
     events = [e for e in fixture_events() if e.type != "session_ended"]
     assert build_transcript(events).partial

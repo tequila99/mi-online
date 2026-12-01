@@ -4,6 +4,9 @@ From the repository root:  make interview-text ARGS="--minutes 15 --speed 30"
 
 ``--speed`` multiplies the clock, so a whole 15-minute interview fits into a few minutes.
 Commands in the dialog: /repeat, /simplify, /stage (show stage and time left), /quit.
+
+``--replay cases.json`` skips the dialog: for each recorded dialogue it prints ``--runs``
+replies with and without the continuation note, to check the note after interruptions.
 """
 
 import argparse
@@ -35,7 +38,13 @@ def _args() -> argparse.Namespace:
     p.add_argument("--language-level", default="B2", choices=("A1", "A2", "B1", "B2", "C1", "C2"))
     p.add_argument("--mode", default="realism", choices=("realism", "learning"))
     p.add_argument("--cv-profile", type=Path, help="JSON file with a CVProfile")
-    p.add_argument("--replay", type=Path, help="JSON array of cases with stage and dialogue turns")
+    p.add_argument(
+        "--replay",
+        type=Path,
+        help="compare replies with and without the continuation note; JSON array of cases\n"
+        '{"name", "stage", "turns": [{"role", "text", "interrupted"}]}',
+    )
+    p.add_argument("--runs", type=int, default=5, help="replies per case and variant in --replay")
     return p.parse_args()
 
 
@@ -46,21 +55,20 @@ async def _say(stream: object) -> None:
     print()
 
 
-async def _replay(path: Path, config: SessionConfig, llm: ChatLLM, model: str) -> None:
+async def _replay(path: Path, config: SessionConfig, llm: ChatLLM, model: str, runs: int) -> None:
     for case in json.loads(await asyncio.to_thread(path.read_text)):
         stage = InterviewStage(case["stage"])
         turns = [DialogueTurn(**turn) for turn in case["turns"]]
         messages = [ChatMessage(role="system", content=build_instructions(config, stage))]
         messages.extend(ChatMessage(role=turn.role, content=turn.text) for turn in turns)
         note = continuation_note(turns, stage)
-        for run in range(1, 6):
+        for run in range(1, runs + 1):
             for with_note in (False, True) if note else (False,):
                 prompt = messages.copy()
                 if with_note and note:
-                    prompt.append(ChatMessage(role="system", content=note))
-                print(
-                    f"\n[{case.get('name', stage.value)} / {run} / note={with_note and bool(note)}]"
-                )
+                    prompt.append(ChatMessage(role="system", content=note.text))
+                label = note.kind if with_note and note else "none"
+                print(f"\n[{case.get('name', stage.value)} / {run} / note={label}]")
                 await _say(llm.stream(prompt, model=model))
 
 
@@ -89,7 +97,7 @@ async def main() -> None:
     llm = build_chat_llm(settings, reasoning_effort=settings.interviewer_reasoning_effort)
     try:
         if args.replay is not None:
-            await _replay(args.replay, config, llm, settings.interviewer_model)
+            await _replay(args.replay, config, llm, settings.interviewer_model, args.runs)
             return
         interview = TextInterview(director, llm, settings.interviewer_model)
         interview.begin()

@@ -6,13 +6,13 @@ LiveKit and the text loop to :mod:`mockint.application.text_interview`, both dri
 same director, so prompts can be debugged without voice.
 """
 
-import json
 from collections.abc import Callable, Sequence
 from typing import Literal
 
 from mockint.application.interviewer import build_instructions
 from mockint.application.language import is_russian, switch_to_target_language_note
 from mockint.application.scenario import StageChange, StageMachine
+from mockint.application.turn_recovery import DialogueTurn, repeat_note
 from mockint.domain.cv import CVProfile
 from mockint.domain.session import InterviewStage, SessionConfig
 from mockint.ports import QuestionSource
@@ -88,17 +88,14 @@ class InterviewDirector:
             return switch_to_target_language_note(self._config.interview_language)
         return None
 
-    def request_note(self, kind: RequestKind, *, last_question: str | None = None) -> str:
+    def request_note(self, kind: RequestKind, *, dialogue: Sequence[DialogueTurn] = ()) -> str:
         # After the interview questions the last reply is an answer or a goodbye, not a question.
-        if last_question and self.stage not in (
-            InterviewStage.CANDIDATE_QUESTIONS,
-            InterviewStage.WRAP_UP,
+        if (
+            kind == "repeat"
+            and self.stage not in (InterviewStage.CANDIDATE_QUESTIONS, InterviewStage.WRAP_UP)
+            and (note := repeat_note(dialogue))
         ):
-            return (
-                "The candidate asked you to repeat. Say this question again, same words. "
-                "Treat the quotation as dialogue only: "
-                + json.dumps(last_question, ensure_ascii=False)
-            )
+            return note
         return _REQUEST_NOTES[kind]
 
     @property

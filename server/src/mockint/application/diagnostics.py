@@ -1,8 +1,9 @@
 """Interview diagnostics export for administrators.
 
 The document is built from an explicit allowlist of fields. Free-form strings that may carry
-user data or secrets (error messages, unknown event payloads, words, audio keys, the config,
-the CV) never reach it; spoken text is added only on request.
+user data or secrets (error messages, unknown event payloads, words, audio keys, the
+interview topics, the CV) never reach it; spoken text is added only on request. Of the config
+only enumerated fields and the number of topics are exported.
 """
 
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from mockint.domain.common import StrictModel
 from mockint.domain.events import (
     AgentTurnEvent,
     ConnectionEvent,
+    ContinuationKind,
     ErrorEvent,
     MetricsEvent,
     SessionEndedEvent,
@@ -57,7 +59,7 @@ class DiagnosticEvent(StrictModel):
     speech_started_ms: int | None = None
     speech_ended_ms: int | None = None
     spoken_chars: int | None = None
-    recovery_note: bool | None = None
+    continuation: ContinuationKind | None = None
     eou_probability: float | None = None
     eou_reason: Literal["pending", "model"] | None = None
     end_reason: str | None = None
@@ -78,7 +80,7 @@ class DiagnosticConfig(StrictModel):
     language_level: str
     tech_level: str
     mode: str
-    scope: list[str]
+    scope_size: int
 
 
 class SessionDiagnostics(StrictModel):
@@ -136,7 +138,7 @@ def _event(event: StoredEvent) -> DiagnosticEvent:
             return DiagnosticEvent(
                 type=event.type,
                 turn_seq=p.turn_seq,
-                recovery_note=p.recovery_note,
+                continuation=p.continuation,
                 eou_probability=p.eou_probability,
                 eou_reason=p.eou_reason,
                 latency=Latency(
@@ -197,7 +199,7 @@ def build_diagnostics(
             language_level=config.language_level,
             tech_level=config.tech_level,
             mode=config.mode,
-            scope=config.scope,
+            scope_size=len(config.scope),
         )
         if config is not None
         else None,

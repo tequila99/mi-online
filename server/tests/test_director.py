@@ -8,6 +8,7 @@ from mockint.application.director import InterviewDirector
 from mockint.application.interviewer import build_instructions
 from mockint.application.scenario import stage_starts
 from mockint.application.text_interview import TextInterview
+from mockint.application.turn_recovery import DialogueTurn
 from mockint.domain.cv import CVProfile, CVProject
 from mockint.domain.llm import ChatMessage
 from mockint.domain.session import InterviewMode, InterviewStage, SessionConfig, TechLevel
@@ -187,11 +188,12 @@ def test_unclear_speech_on_every_stage(stage: InterviewStage) -> None:
         assert "feedback will follow" not in prompt
 
 
+DIALOGUE = [DialogueTurn("assistant", "How did you test it?")]
+
+
 def test_repeat_note_names_the_question() -> None:
     director = InterviewDirector(_config(), clock=Clock())
-    assert '"How did you test it?"' in director.request_note(
-        "repeat", last_question="How did you test it?"
-    )
+    assert '"How did you test it?"' in director.request_note("repeat", dialogue=DIALOGUE)
 
 
 def test_repeat_after_interview_questions_does_not_name_an_old_question() -> None:
@@ -202,5 +204,5 @@ def test_repeat_after_interview_questions_does_not_name_an_old_question() -> Non
     while director.tick() is not None:
         pass
     assert director.stage in (InterviewStage.CANDIDATE_QUESTIONS, InterviewStage.WRAP_UP)
-    note = director.request_note("repeat", last_question="How did you test it?")
+    note = director.request_note("repeat", dialogue=DIALOGUE)
     assert "How did you test it?" not in note

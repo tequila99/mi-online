@@ -25,6 +25,7 @@ from mockint.domain.events import (
     AgentTurnPayload,
     ConnectionEvent,
     ConnectionPayload,
+    ContinuationKind,
     ErrorEvent,
     ErrorPayload,
     MetricsEvent,
@@ -59,7 +60,7 @@ class UserMessage:
     stopped_speaking_at: float | None = None
     end_of_turn_delay: float | None = None
     transcription_delay: float | None = None
-    recovery_note: bool | None = None
+    continuation: ContinuationKind | None = None
     eou_probability: float | None = None
     eou_reason: Literal["pending", "model"] | None = None
 
@@ -202,7 +203,7 @@ class SessionRecorder:
         user = self._last_user
         payload = MetricsPayload(
             turn_seq=self._last_user_seq,
-            recovery_note=user.recovery_note if user else None,
+            continuation=user.continuation if user else None,
             eou_probability=user.eou_probability if user else None,
             eou_reason=user.eou_reason if user else None,
             end_of_turn_ms=_ms(user.end_of_turn_delay if user else None),

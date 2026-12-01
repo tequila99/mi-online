@@ -212,8 +212,13 @@ class InterviewerAgent(Agent):
         update_ctx_instructions(turn_ctx, instructions=self.instructions, add_if_missing=True)
         note = self._director.user_turn_note(new_message.text_content or "")
         if note is None:
-            note = continuation_note(dialogue_turns(turn_ctx, new_message), self._director.stage)
-            new_message.extra["interview_recovery_note"] = note is not None
+            continuation = continuation_note(
+                dialogue_turns(turn_ctx, new_message), self._director.stage
+            )
+            new_message.extra["interview_continuation"] = (
+                continuation.kind if continuation else None
+            )
+            note = continuation.text if continuation else None
         if note:
             turn_ctx.add_message(role="system", content=note)
 

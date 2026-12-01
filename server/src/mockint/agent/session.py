@@ -124,7 +124,7 @@ class RecorderBinding:
             if detector is not None:
                 detector.begin_turn()
             msg = UserMessage(
-                recovery_note=item.extra.get("interview_recovery_note"),
+                continuation=item.extra.get("interview_continuation"),
                 eou_probability=decision[0] if decision else None,
                 eou_reason=decision[1] if decision else None,
                 text=text,

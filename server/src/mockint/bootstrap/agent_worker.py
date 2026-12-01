@@ -41,7 +41,6 @@ from mockint.application.director import InterviewDirector
 from mockint.application.interview_assistant import InterviewAssistant
 from mockint.application.question_plan import VariationQuestionSource, recent_questions
 from mockint.application.session_naming import config_from_metadata, session_id_from_room
-from mockint.application.turn_recovery import last_complete_question
 from mockint.bootstrap.groq import groq_client, ssl_context
 from mockint.bootstrap.llm import build_chat_llm
 from mockint.bootstrap.session_lifecycle import finalize_session, mark_started
@@ -335,7 +334,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         recorder=recorder,
         reply=lambda note: session.generate_reply(instructions=note),
         end=end_on_request,
-        last_question=lambda: last_complete_question(dialogue_turns(agent.chat_ctx)),
+        dialogue=lambda: dialogue_turns(agent.chat_ctx),
     )
     register_controls(ctx.room.local_participant, controls)
 

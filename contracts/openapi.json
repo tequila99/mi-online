@@ -572,12 +572,9 @@
             "title": "Mode",
             "type": "string"
           },
-          "scope": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Scope",
-            "type": "array"
+          "scope_size": {
+            "title": "Scope Size",
+            "type": "integer"
           },
           "tech_level": {
             "title": "Tech Level",
@@ -589,7 +586,7 @@
           "language_level",
           "tech_level",
           "mode",
-          "scope"
+          "scope_size"
         ],
         "title": "DiagnosticConfig",
         "type": "object"
@@ -607,6 +604,21 @@
               }
             ],
             "title": "Connection State"
+          },
+          "continuation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "interrupted",
+                  "split"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continuation"
           },
           "end_reason": {
             "anyOf": [
@@ -713,17 +725,6 @@
           "offset_ms": {
             "title": "Offset Ms",
             "type": "integer"
-          },
-          "recovery_note": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recovery Note"
           },
           "request_kind": {
             "anyOf": [
@@ -1538,6 +1539,21 @@
       "MetricsPayload": {
         "description": "Per-turn latency breakdown, all in milliseconds.",
         "properties": {
+          "continuation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "interrupted",
+                  "split"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continuation"
+          },
           "end_of_turn_ms": {
             "anyOf": [
               {
@@ -1585,17 +1601,6 @@
               }
             ],
             "title": "Llm Ttft Ms"
-          },
-          "recovery_note": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Recovery Note"
           },
           "stt_ms": {
             "anyOf": [

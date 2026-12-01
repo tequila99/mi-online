@@ -84,10 +84,15 @@ class UserRequestPayload(TolerantModel):
     kind: Literal["repeat", "simplify", "subtitles_on", "subtitles_off"]
 
 
+ContinuationKind = Literal["interrupted", "split"]
+"""Why the reply got a continuation note: the interviewer was cut off, or the answer came
+in several user turns."""
+
+
 class MetricsPayload(TolerantModel):
     """Per-turn latency breakdown, all in milliseconds."""
 
-    recovery_note: bool | None = None
+    continuation: ContinuationKind | None = None
     eou_probability: float | None = None
     eou_reason: Literal["pending", "model"] | None = None
     turn_seq: int | None = None

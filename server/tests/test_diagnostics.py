@@ -115,7 +115,7 @@ async def test_admin_downloads_any_interview_and_others_are_refused(
     assert body["session_id"] == str(session_id)
     assert body["log_status"] == "complete"
     assert body["transcript"] is None
-    assert body["config"]["scope"] == ["postgres", "system design"]
+    assert body["config"]["scope_size"] == 2
     assert [e["seq"] for e in body["events"]] == list(range(9))
     metrics = next(e for e in body["events"] if e["type"] == "metrics")
     assert metrics["turn_seq"] == 3
@@ -130,7 +130,7 @@ async def test_admin_downloads_any_interview_and_others_are_refused(
     assert (error["error_component"], error["error_code"]) == ("tts", "timeout")
     assert next(e for e in body["events"] if e["seq"] == 7)["type"] == "unknown"
     raw = response.text
-    for leaked in ("Thanks for joining", "retried", "audio_key", "nervous"):
+    for leaked in ("Thanks for joining", "retried", "audio_key", "nervous", "postgres"):
         assert leaked not in raw
 
     full = await admin.get(url, params={"include_transcript": "true"})
