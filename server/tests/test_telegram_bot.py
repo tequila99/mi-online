@@ -1,5 +1,7 @@
 import json
+from email.message import Message
 from io import BytesIO
+from typing import Literal
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -13,12 +15,12 @@ class _Response:
     def __enter__(self) -> BytesIO:
         return BytesIO(json.dumps({"ok": True}).encode())
 
-    def __exit__(self, *args: object) -> bool:
+    def __exit__(self, *args: object) -> Literal[False]:
         return False
 
 
 def _forbidden(url: str) -> HTTPError:
-    return HTTPError(url, 403, "Forbidden", {}, None)
+    return HTTPError(url, 403, "Forbidden", Message(), None)
 
 
 async def test_send_falls_back_to_the_bot_that_knows_the_chat() -> None:
