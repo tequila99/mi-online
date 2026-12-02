@@ -1,17 +1,23 @@
 import logging
+from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.routing import Route
 
 from mockint import __version__
 from mockint.adapters.groq_tts import GroqWordingSynthesizer
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
+from mockint.adapters.notifier import AccountNotifier
+from mockint.adapters.notisend import NotiSendMailer
 from mockint.adapters.null_pronunciation import NullPronunciationScorer
 from mockint.adapters.postgres.auth import PostgresAuth
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.job_queue import PostgresJobQueue
 from mockint.adapters.postgres.login_ticket import PostgresLoginTickets
+from mockint.adapters.postgres.personal_tokens import PostgresPersonalTokens
 from mockint.adapters.postgres.repositories import (
     PostgresCVRepository,
     PostgresLevelHistoryRepository,
@@ -22,16 +28,20 @@ from mockint.adapters.postgres.repositories import (
 )
 from mockint.adapters.postgres.telegram_auth import PostgresTelegramAuth
 from mockint.adapters.pypdf_text import PypdfTextExtractor
+from mockint.adapters.telegram_bot import TelegramBot
 from mockint.api.app import build_app
 from mockint.api.deps import Services
 from mockint.application.cv import CVService
 from mockint.application.interview_assistant import InterviewAssistant
+from mockint.application.personal_tokens import PersonalTokenService
 from mockint.application.sessions import SessionService
 from mockint.bootstrap.groq import groq_client
 from mockint.bootstrap.livekit_tokens import LiveKitTokenIssuer
 from mockint.bootstrap.llm import build_chat_llm
 from mockint.config import Settings
 from mockint.domain.session import InterviewerVoice
+from mockint.mcp.gate import McpGate
+from mockint.mcp.server import build_mcp
 
 
 def build_services(settings: Settings) -> Services:
@@ -94,6 +104,19 @@ def build_services(settings: Settings) -> Services:
             ),
         ),
         user_id=settings.default_user_id,
+        notifier=AccountNotifier(
+            db,
+            NotiSendMailer(settings.notisend_api_key.get_secret_value(), settings.from_email),
+            TelegramBot(next(iter(settings.bot_token_list), "")),
+            settings.app_url.rstrip("/") + "/#/settings",
+        ),
+        tokens=PersonalTokenService(
+            PostgresPersonalTokens(db, settings.allowed_emails, settings.allowed_username_set),
+            settings.mcp_token_max_active,
+        ),
+        mcp_enabled=settings.mcp_enabled,
+        mcp_url=settings.app_url.rstrip("/") + "/mcp",
+        rate_limit_pat_issue=settings.rate_limit_pat_issue,
         api_key=settings.api_key.get_secret_value(),
         allow_unauthenticated=settings.allow_unauthenticated,
         auth=auth,
@@ -123,7 +146,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     settings = settings or Settings()
     services = build_services(settings)
-    return build_app(services, version=__version__)
+    if not services.mcp_enabled or services.tokens is None:
+        return build_app(services, version=__version__)
+    server = build_mcp(
+        services.session_service,
+        services.sessions,
+        services.reports,
+        services.cvs,
+        services.levels,
+        services.users,
+    )
+    # SDK diagnostics can contain untrusted request fields. McpGate emits sanitized audit events.
+    for logger_name in (
+        "mcp.server.mcpserver.server",
+        "mcp.server.transport_security",
+        "mcp.server.streamable_http",
+        "mcp.server.lowlevel.server",
+    ):
+        logging.getLogger(logger_name).disabled = True
+    public_url = urlsplit(settings.app_url)
+    sdk_app = server.streamable_http_app(
+        stateless_http=True,
+        json_response=True,
+        max_request_body_size=settings.mcp_max_body_bytes,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[public_url.netloc],
+            allowed_origins=[f"{public_url.scheme}://{public_url.netloc}"],
+        ),
+    )
+    gate = McpGate(
+        sdk_app,
+        services.tokens,
+        ip_limit=settings.rate_limit_mcp_ip,
+        failure_limit=settings.rate_limit_mcp_auth_fail_ip,
+        token_limit=settings.rate_limit_mcp_token,
+        max_body=settings.mcp_max_body_bytes,
+    )
+    return build_app(
+        services,
+        version=__version__,
+        extra_routes=(Route("/mcp", gate),),
+        lifespan_hooks=(server.session_manager.run,),
+    )
 
 
 def main() -> None:

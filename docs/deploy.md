@@ -459,3 +459,21 @@ SELECT count(*) FROM auth_session WHERE expires_at < now();
 Origin и ссылок, `LIVEKIT_PUBLIC_URL=wss://<домен>` для голоса. Пересоздайте контейнеры
 и обновите URL кнопки меню, Mini App и Main Mini App у обоих ботов в BotFather.
 Переменной `AUTH_ORIGIN` нет. Проверьте вход, переход в браузер и голос на новом домене.
+
+## MCP
+
+Caddy передаёт `/mcp` в API. До запуска API и воркера примените миграцию `0012_personal_tokens`. Отключение `MCP_ENABLED=false` убирает маршрут и скрывает раздел в настройках. Лимиты на минуту по умолчанию составляют 120 запросов с IP, 10 неудачных попыток аутентификации с IP, 60 вызовов на токен и 5 выпусков на пользователя. Лимиты общие для запросов в одном процессе API.
+
+Проверка маршрута без токена должна дать 401.
+
+```sh
+curl -i -X POST "https://<домен>/mcp"
+docker compose logs api | grep mcp_call
+```
+
+Массовый отзыв токенов пользователя в PostgreSQL.
+
+```sql
+UPDATE personal_token SET revoked_at = now()
+WHERE user_id = '<uuid>' AND revoked_at IS NULL;
+```

@@ -1,11 +1,9 @@
 import logging
-from statistics import mean
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
 
 from mockint.api.deps import AdminDep, LimitDep, ServicesDep, UserDep
 from mockint.api.schemas import (
@@ -25,6 +23,7 @@ from mockint.application.interview_assistant import (
     HintNotReadyError,
     HintUnavailableError,
 )
+from mockint.application.interview_rating import interview_rating
 from mockint.application.sessions import (
     CVNotFoundError,
     SessionClosedError,
@@ -33,7 +32,6 @@ from mockint.application.sessions import (
 from mockint.domain.events import SessionEvent, StoredEvent, UnknownEvent
 from mockint.domain.quota import QuotaExceeded
 from mockint.domain.records import InterviewHistoryRecord, SessionRecord
-from mockint.domain.report import LanguageAssessment, TopicScore
 from mockint.domain.session import DURATION_STEP_MIN, SessionConfig
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -112,28 +110,11 @@ async def list_sessions(
 
 def _history_item(record: InterviewHistoryRecord) -> InterviewHistoryItem:
     summary = _summary(record.session).model_dump()
-    if record.assessment is None:
-        return InterviewHistoryItem(**summary, report_status=record.report_status)
-    try:
-        language = LanguageAssessment.model_validate(record.assessment["language"])
-        technical = [TopicScore.model_validate(topic) for topic in record.assessment["technical"]]
-    except (KeyError, ValidationError):
-        return InterviewHistoryItem(**summary, report_status=record.report_status)
-    language_axes = [
-        language.grammar,
-        language.vocabulary,
-        language.appropriateness,
-        language.fluency,
-    ]
-    if language.pronunciation is not None:
-        language_axes.append(language.pronunciation)
-    parts = [mean(axis.score for axis in language_axes)]
-    if technical:
-        parts.append(mean(topic.score for topic in technical))
+    cefr, rating = interview_rating(record)
     return InterviewHistoryItem(
         **summary,
-        assessed_cefr=language.cefr,
-        rating=int(mean(parts) + 0.5) / 2,
+        assessed_cefr=cefr,
+        rating=rating,
         report_status=record.report_status,
     )
 

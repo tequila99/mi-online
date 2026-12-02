@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import Depends, Header, HTTPException, Request, status
 
 from mockint.application.cv import CVService
+from mockint.application.personal_tokens import PersonalTokenService
 from mockint.application.sessions import SessionService
 from mockint.domain.quota import TierLimit
 from mockint.domain.session import InterviewerVoice
@@ -23,6 +24,7 @@ from mockint.ports import (
     UserRepository,
 )
 from mockint.ports.auth import AuthRejected, AuthService, LoginTicketService, TelegramAuthService
+from mockint.ports.notifications import UserNotifier
 
 ACCESS_COOKIE = "mockint_access"
 
@@ -45,6 +47,11 @@ class Services:
     session_service: SessionService
     # Identity for the legacy owner key and explicit local open mode.
     user_id: UUID
+    notifier: UserNotifier | None = None
+    tokens: PersonalTokenService | None = None
+    mcp_enabled: bool = False
+    mcp_url: str = ""
+    rate_limit_pat_issue: int = 5
     api_key: str = ""
     allow_unauthenticated: bool = False
     auth: AuthService | None = None

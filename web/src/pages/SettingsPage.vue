@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 
+import AgentsSection from '@/features/agents/AgentsSection.vue'
 import SettingsSelect from '@/components/SettingsSelect.vue'
 import { useNotify } from '@/composables/useHaptics'
 import type { AppLocale } from '@/i18n'
@@ -37,6 +38,7 @@ const languages: { label: string; value: AppLocale }[] = [
           />
         </q-card-section>
       </q-card>
+      <AgentsSection v-if="profile.profile?.mcp_enabled" :url="profile.profile.mcp_url ?? ''" />
     </div>
   </q-page>
 </template>

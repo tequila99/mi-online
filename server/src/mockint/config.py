@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     notisend_api_key: SecretStr = SecretStr("")
     from_email: str = ""
     # Comma-separated emails allowed to register and sign in; empty closes the sign-in.
+    mcp_enabled: bool = True
+    mcp_token_max_active: int = 10
+    mcp_max_body_bytes: int = 1_048_576
+    rate_limit_mcp_ip: int = 120
+    rate_limit_mcp_auth_fail_ip: int = 10
+    rate_limit_mcp_token: int = 60
+    rate_limit_pat_issue: int = 5
     auth_allowed_emails: str = ""
     # Emails that may download interview diagnostics; read at startup, empty disables the privilege.
     admin_emails: str = ""

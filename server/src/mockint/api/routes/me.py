@@ -19,6 +19,8 @@ async def get_me(
         tier=TierOut(**limit.model_dump()) if limit else None,
         quota=QuotaOut(**quota.model_dump()) if quota else None,
         language=profile.language,
+        mcp_enabled=services.mcp_enabled and principal.kind in {"account", "telegram"},
+        mcp_url=services.mcp_url,
     )
 
 

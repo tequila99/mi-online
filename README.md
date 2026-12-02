@@ -202,3 +202,43 @@ UPDATE tier SET daily_minutes = 15, max_session_minutes = 10 WHERE code = 'free'
 ```
 
 Настройка ботов и эксплуатация: [Telegram Mini App](docs/deploy.md#telegram-mini-app).
+
+## Подключение AI-агентов (MCP)
+
+В настройках откройте «Подключение агентов (MCP)», создайте персональный токен и скопируйте конфигурацию для Claude Code, Cursor, Codex, pi или opencode. В Telegram Mini App можно отправить токен в чат с ботом. Клиент подключается к указанному адресу `/mcp` по Streamable HTTP с заголовком `Authorization: Bearer <токен>`.
+
+Агент сможет читать профиль и квоту, историю интервью, карточки, отчёты, транскрипты и динамику уровня. Доступны промпты «Разбор интервью», «Мой прогресс» и «План подготовки». Передавайте токен только доверенным клиентам. Сброс пароля сохраняет действующие токены. Отозвать их можно в настройках.
+
+Настройте переменную окружения `MOCKINT_TOKEN` перед запуском клиента. В примерах замените `https://example.com/mcp` на адрес из настроек.
+
+- Claude Code
+
+  ```sh
+  claude mcp add-json --scope user mockint '{"type":"http","url":"https://example.com/mcp","headers":{"Authorization":"Bearer ${MOCKINT_TOKEN}"}}'
+  ```
+
+- Cursor, `~/.cursor/mcp.json`
+
+  ```json
+  {"mcpServers":{"mockint":{"url":"https://example.com/mcp","headers":{"Authorization":"Bearer ${env:MOCKINT_TOKEN}"}}}}
+  ```
+
+- Codex, `~/.codex/config.toml`
+
+  ```toml
+  [mcp_servers.mockint]
+  url = "https://example.com/mcp"
+  bearer_token_env_var = "MOCKINT_TOKEN"
+  ```
+
+- Pi с расширением `pi-mcp-extension`, `~/.pi/agent/mcp.json`. Подставьте значение токена в личный файл конфигурации.
+
+  ```json
+  {"mcpServers":{"mockint":{"url":"https://example.com/mcp","headers":{"Authorization":"Bearer <MOCKINT_TOKEN>"}}}}
+  ```
+
+- opencode, `opencode.json`
+
+  ```json
+  {"mcp":{"mockint":{"type":"remote","url":"https://example.com/mcp","oauth":false,"headers":{"Authorization":"Bearer {env:MOCKINT_TOKEN}"}}}}
+  ```

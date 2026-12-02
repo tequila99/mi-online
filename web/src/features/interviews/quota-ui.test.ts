@@ -37,6 +37,7 @@ beforeEach(() => {
   vi.spyOn(api, 'GET').mockResolvedValue({ data: [], response: new Response() })
   useProfileStore().profile = {
     user_id: 'user', unlimited: false, language: null, tier: null,
+    mcp_enabled: false, mcp_url: "",
     quota: { used_today_min: 5, remaining_today_min: 5, allowed_max_min: 5, resets_at: '2026-12-01T00:00:00Z' },
   }
 })

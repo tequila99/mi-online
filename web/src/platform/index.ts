@@ -15,6 +15,7 @@ export interface Platform {
   readonly isIOS?: boolean
   openExternal(url: string): void
   initData(): string | null
+  requestWriteAccess(): Promise<boolean>
   ready(): void
   backButton: { available: boolean; show(onClick: () => void): () => void }
   primaryAction: { available: boolean; set(action: PrimaryAction | null): void }
@@ -29,6 +30,7 @@ export class BrowserPlatform implements Platform {
   readonly canLogout = true
   openExternal(url: string): void { window.open(url, '_blank', 'noopener,noreferrer') }
   initData(): null { return null }
+  async requestWriteAccess(): Promise<boolean> { return false }
   ready(): void {}
   readonly backButton = { available: false, show: () => () => {} }
   readonly primaryAction = { available: false, set() {} }
