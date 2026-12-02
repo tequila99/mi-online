@@ -113,6 +113,8 @@ class QuotaError(StrictModel):
 
 
 class MeResponse(StrictModel):
+    mcp_enabled: bool = False
+    mcp_url: str = ""
     user_id: UUID
     unlimited: bool
     tier: TierOut | None

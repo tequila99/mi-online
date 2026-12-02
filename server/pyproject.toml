@@ -18,6 +18,7 @@ dependencies = [
     "pyjwt>=2.15",
     "email-validator>=2.2",
     "argon2-cffi>=23.1",
+    "mcp>=2,<3",
 ]
 
 [project.scripts]
@@ -79,7 +80,7 @@ name = "Layered architecture (ADR-001 R3)"
 type = "layers"
 layers = [
     "mockint.bootstrap",
-    "mockint.api | mockint.agent",
+    "mockint.api | mockint.agent | mockint.mcp",
     "mockint.application",
     "mockint.adapters",
     "mockint.ports",
@@ -89,7 +90,7 @@ layers = [
 [[tool.importlinter.contracts]]
 name = "API and application reach adapters only via bootstrap"
 type = "forbidden"
-source_modules = ["mockint.api", "mockint.application"]
+source_modules = ["mockint.api", "mockint.application", "mockint.mcp"]
 forbidden_modules = ["mockint.adapters"]
 
 [[tool.importlinter.contracts]]

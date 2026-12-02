@@ -1,11 +1,12 @@
+import logging
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field
 
-from mockint.api.deps import ACCESS_COOKIE, ServicesDep, is_admin
+from mockint.api.deps import ACCESS_COOKIE, Services, ServicesDep, is_admin
 from mockint.ports.auth import (
     ACCESS_TTL,
     REFRESH_TTL,
@@ -125,14 +126,29 @@ async def forgot_password(payload: ResetRequest, auth: AuthDep) -> Response:
     return Response(status_code=202)
 
 
+async def notify_password_changed(services: Services, user_id: UUID) -> None:
+    if services.notifier is None:
+        return
+    try:
+        count = await services.tokens.count_active(user_id) if services.tokens else 0
+        await services.notifier.password_changed(user_id, count)
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "notify_failed user_id=%s error=%s", user_id, type(exc).__name__
+        )
+
+
 @router.post("/reset-password", status_code=204)
-async def reset_password(payload: NewPassword, auth: AuthDep) -> Response:
+async def reset_password(
+    payload: NewPassword, auth: AuthDep, services: ServicesDep, background: BackgroundTasks
+) -> Response:
     if payload.password != payload.confirmation:
         raise HTTPException(422, "Passwords do not match")
     try:
-        await auth.reset_password(payload.token, payload.password)
+        user_id = await auth.reset_password(payload.token, payload.password)
     except AuthRejected as exc:
         raise HTTPException(400, "Invalid or expired reset link") from exc
+    background.add_task(notify_password_changed, services, user_id)
     return Response(status_code=204)
 
 
