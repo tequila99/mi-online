@@ -11,3 +11,4 @@ class Housekeeper:
         now = now or datetime.now(UTC)
         await self.repository.purge_tickets(now - timedelta(days=1))
         await self.repository.purge_auth_sessions(now)
+        await self.repository.purge_personal_tokens(now - timedelta(days=90))

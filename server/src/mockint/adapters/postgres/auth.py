@@ -4,7 +4,6 @@ from html import escape
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-import httpx2
 from anyio import CapacityLimiter, to_thread
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -12,6 +11,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mockint.adapters.notisend import NotiSendMailer
 from mockint.adapters.postgres.jwt_tokens import JwtCodec
 from mockint.adapters.postgres.repositories import Factory
 from mockint.adapters.postgres.tables import (
@@ -72,6 +72,7 @@ class PostgresAuth:
         self._codec = JwtCodec(secret)
         self._mail_key = mail_key
         self._sender = sender
+        self._mailer = NotiSendMailer(mail_key, sender)
         self._allowed = allowed_emails
         self._hasher = PasswordHasher()
         self._hash_limit = CapacityLimiter(4)
@@ -133,36 +134,13 @@ class PostgresAuth:
 
     async def _send_confirmation(self, email: str, token: str) -> None:
         link = f"{self.origin}/#/confirm?token={token}"
-        await self._send_mail(
+        await self._mailer.send(
             email,
             "Подтвердите почту в Mock Interviews",
             f'<p>Для подтверждения почты <a href="{escape(link)}">перейдите по ссылке</a>.</p>'
             "<p>Ссылка действует 24 часа.</p>",
             f"Подтвердите адрес электронной почты:\n\n{link}\n",
         )
-
-    async def _send_mail(self, email: str, subject: str, html: str, text: str) -> None:
-        try:
-            async with httpx2.AsyncClient(timeout=10) as client:
-                response = await client.post(
-                    "https://api.notisend.ru/v1/email/messages",
-                    headers={"Authorization": f"Bearer {self._mail_key}"},
-                    json={
-                        "from_email": self._sender,
-                        "from_name": "Mock Interviews",
-                        "to": email,
-                        "subject": subject,
-                        "html": html,
-                        "text": text,
-                    },
-                )
-                response.raise_for_status()
-        except httpx2.HTTPStatusError as exc:
-            logger.warning("NotiSend returned HTTP %s", exc.response.status_code)
-            raise AuthUnavailable from exc
-        except httpx2.HTTPError as exc:
-            logger.warning("NotiSend request failed (%s)", type(exc).__name__)
-            raise AuthUnavailable from exc
 
     async def confirm(self, token: str) -> None:
         user, nonce = self._decode(token, "verify")
@@ -194,7 +172,7 @@ class PostgresAuth:
         token = self._encode("reset", user_id, nonce, now + RESET_TTL)
         link = f"{self.origin}/#/reset-password?token={token}"
         try:
-            await self._send_mail(
+            await self._mailer.send(
                 email,
                 "Reset your Mock Interviews password",
                 f'<p><a href="{escape(link)}">Reset your password</a>.</p>'
@@ -210,7 +188,7 @@ class PostgresAuth:
                 )
             raise
 
-    async def reset_password(self, token: str, password: str) -> None:
+    async def reset_password(self, token: str, password: str) -> UUID:
         user_id, nonce = self._decode(token, "reset")
         password_hash = await to_thread.run_sync(
             self._hasher.hash, password, limiter=self._hash_limit
@@ -226,6 +204,7 @@ class PostgresAuth:
             if changed is None:
                 raise AuthRejected
             await db.execute(delete(AuthSessionRow).where(AuthSessionRow.user_id == user_id))
+        return user_id
 
     async def login(self, email: str, password: str) -> tuple[str, str]:
         self._check_allowed(email)

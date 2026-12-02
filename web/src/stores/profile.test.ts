@@ -9,6 +9,7 @@ import { useProfileStore } from './profile'
 function me(allowed: number): Schemas['MeResponse'] {
   return {
     user_id: 'user', unlimited: false, language: 'ru',
+    mcp_enabled: false, mcp_url: "",
     tier: { code: 'free', name: 'Free', daily_minutes: 10, max_session_minutes: 10 },
     quota: { allowed_max_min: allowed, remaining_today_min: allowed, used_today_min: 10 - allowed,
       resets_at: '2026-12-01T00:00:00Z' },

@@ -33,6 +33,7 @@ export default defineConfig(() => ({
     open: false,
     proxy: {
       // Object form, as in the reference: changeOrigin stays false so Host is not rewritten.
+      '/mcp': { target: process.env.MOCKINT_DEV_API ?? 'http://localhost:8000', changeOrigin: false },
       '/api': {
         target: process.env.MOCKINT_DEV_API ?? 'http://localhost:8000',
         changeOrigin: false,

@@ -121,12 +121,16 @@ class SessionService:
         return seq, answer
 
     async def _spoken_turns(self, session_id: UUID) -> list[AgentTurnEvent | UserTurnEvent]:
-        return [
-            event
-            for event in await self._events.read(session_id)
-            if isinstance(event, (AgentTurnEvent, UserTurnEvent)) and event.payload.text.strip()
-        ]
+        return spoken_turns(await self._events.read(session_id))
 
     async def events(self, user_id: UUID, session_id: UUID) -> list[StoredEvent]:
         await self.get(user_id, session_id)  # ownership check: the log is keyed by id only
         return await self._events.read(session_id)
+
+
+def spoken_turns(events: list[StoredEvent]) -> list[AgentTurnEvent | UserTurnEvent]:
+    return [
+        event
+        for event in events
+        if isinstance(event, (AgentTurnEvent, UserTurnEvent)) and event.payload.text.strip()
+    ]

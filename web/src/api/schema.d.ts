@@ -603,6 +603,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Tokens */
+        get: operations["listPersonalTokens"];
+        put?: never;
+        /** Issue Token */
+        post: operations["issuePersonalToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Token */
+        delete: operations["revokePersonalToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1148,6 +1183,16 @@ export interface components {
         MeResponse: {
             /** Language */
             language: ("ru" | "en") | null;
+            /**
+             * Mcp Enabled
+             * @default false
+             */
+            mcp_enabled: boolean;
+            /**
+             * Mcp Url
+             * @default
+             */
+            mcp_url: string;
             quota: components["schemas"]["QuotaOut"] | null;
             tier: components["schemas"]["TierOut"] | null;
             /** Unlimited */
@@ -1685,6 +1730,13 @@ export interface components {
          * @enum {string}
          */
         TechLevel: "junior" | "middle" | "senior" | "lead";
+        /** TelegramDelivery */
+        TelegramDelivery: {
+            /** Error */
+            error?: ("not_telegram_account" | "bot_blocked" | "bot_unavailable") | null;
+            /** Sent */
+            sent: boolean;
+        };
         /** TelegramLoginInput */
         TelegramLoginInput: {
             /** Init Data */
@@ -1739,6 +1791,67 @@ export interface components {
             max_session_minutes: number;
             /** Name */
             name: string;
+        };
+        /** TokenCreate */
+        TokenCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Send To Telegram
+             * @default false
+             */
+            send_to_telegram: boolean;
+            /**
+             * Ttl Days
+             * @enum {integer}
+             */
+            ttl_days: 30 | 90 | 365;
+        };
+        /** TokenIssued */
+        TokenIssued: {
+            /** Display Prefix */
+            display_prefix: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Mcp Url */
+            mcp_url: string;
+            telegram?: components["schemas"]["TelegramDelivery"] | null;
+            /** Token */
+            token: string;
+        };
+        /** TokenMetadata */
+        TokenMetadata: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Display Prefix */
+            display_prefix: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+            /** Scopes */
+            scopes: string[];
         };
         /** TopicProgress */
         TopicProgress: {
@@ -3534,6 +3647,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuotaError"];
+                };
+            };
+        };
+    };
+    listPersonalTokens: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenMetadata"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issuePersonalToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenIssued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revokePersonalToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

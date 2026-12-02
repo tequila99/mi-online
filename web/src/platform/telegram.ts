@@ -117,6 +117,16 @@ export async function createTelegramPlatform(): Promise<Platform> {
     openExternal(url) { sdk.openLink(url) },
     canLogout: false,
     initData: () => raw,
+    async requestWriteAccess() {
+      try {
+        const user = JSON.parse(new URLSearchParams(raw).get('user') ?? '{}') as { allows_write_to_pm?: boolean }
+        if (user.allows_write_to_pm) return true
+        if (!sdk.requestWriteAccess.isAvailable()) return false
+        return await sdk.requestWriteAccess({ timeout: 15000 }) === 'allowed'
+      } catch {
+        return false
+      }
+    },
     ready() {
       if (miniApp.ready.isAvailable()) miniApp.ready()
     },
