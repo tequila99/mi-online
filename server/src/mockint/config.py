@@ -28,16 +28,17 @@ class Settings(BaseSettings):
     notisend_api_key: SecretStr = SecretStr("")
     from_email: str = ""
     # Comma-separated emails allowed to register and sign in; empty closes the sign-in.
-    mcp_enabled: bool = True
-    mcp_token_max_active: int = 10
-    mcp_max_body_bytes: int = 1_048_576
-    rate_limit_mcp_ip: int = 120
-    rate_limit_mcp_auth_fail_ip: int = 10
-    rate_limit_mcp_token: int = 60
-    rate_limit_pat_issue: int = 5
     auth_allowed_emails: str = ""
     # Emails that may download interview diagnostics; read at startup, empty disables the privilege.
     admin_emails: str = ""
+
+    mcp_enabled: bool = True
+    mcp_token_max_active: int = Field(default=10, gt=0)
+    mcp_max_body_bytes: int = Field(default=1_048_576, gt=0)
+    rate_limit_mcp_ip: int = Field(default=120, ge=0)
+    rate_limit_mcp_auth_fail_ip: int = Field(default=10, ge=0)
+    rate_limit_mcp_token: int = Field(default=60, ge=0)
+    rate_limit_pat_issue: int = Field(default=5, ge=0)
 
     telegram_bot_tokens: SecretStr = SecretStr("")
     telegram_allowed_usernames: str = ""

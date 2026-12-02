@@ -107,7 +107,7 @@ def build_services(settings: Settings) -> Services:
         notifier=AccountNotifier(
             db,
             NotiSendMailer(settings.notisend_api_key.get_secret_value(), settings.from_email),
-            TelegramBot(next(iter(settings.bot_token_list), "")),
+            TelegramBot(settings.bot_token_list),
             settings.app_url.rstrip("/") + "/#/settings",
         ),
         tokens=PersonalTokenService(
@@ -142,6 +142,17 @@ def build_services(settings: Settings) -> Services:
     )
 
 
+class _McpSdkLogFilter(logging.Filter):
+    """Drop chatty request logs; keep warnings and tracebacks with a redacted message."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno < logging.WARNING:
+            return False
+        record.msg = "<redacted>"
+        record.args = ()
+        return True
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     settings = settings or Settings()
@@ -156,14 +167,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         services.levels,
         services.users,
     )
-    # SDK diagnostics can contain untrusted request fields. McpGate emits sanitized audit events.
+    # SDK diagnostics can contain untrusted request fields: keep warnings and
+    # tracebacks (JSON-RPC tool errors arrive with HTTP 200), redact the message.
+    # McpGate emits sanitized audit events.
+    sdk_filter = _McpSdkLogFilter()
     for logger_name in (
         "mcp.server.mcpserver.server",
         "mcp.server.transport_security",
         "mcp.server.streamable_http",
         "mcp.server.lowlevel.server",
     ):
-        logging.getLogger(logger_name).disabled = True
+        logging.getLogger(logger_name).addFilter(sdk_filter)
     public_url = urlsplit(settings.app_url)
     sdk_app = server.streamable_http_app(
         stateless_http=True,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useQuasar } from 'quasar'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -9,6 +10,7 @@ import { snippets } from './snippets'
 defineProps<{ url: string }>()
 
 const { t } = useI18n()
+const $q = useQuasar()
 const tokens = ref<Schemas['TokenMetadata'][]>([])
 const issued = ref<Schemas['TokenIssued'] | null>(null)
 const creating = ref(false)
@@ -71,7 +73,17 @@ async function create(): Promise<void> {
 }
 
 async function revoke(id: string): Promise<void> {
-  if (busy.value || !window.confirm(t('agents.confirmRevoke'))) return
+  if (busy.value) return
+  // Telegram Mini App webviews may block window.confirm; Quasar renders its own dialog.
+  const confirmed = await new Promise<boolean>((resolve) => {
+    $q.dialog({
+      title: t('agents.revoke'),
+      message: t('agents.confirmRevoke'),
+      cancel: true,
+      persistent: true,
+    }).onOk(() => resolve(true)).onCancel(() => resolve(false))
+  })
+  if (!confirmed) return
   busy.value = true
   error.value = ''
   try {

@@ -56,6 +56,8 @@ def build_mcp(
         """Read your language preference, tier and remaining interview quota."""
         user_id = current_principal().user_id
         profile = await users.profile(user_id)
+        # Unlike REST (resolve_limit), the admin unlimited privilege is not applied:
+        # a token always sees the tier quota. Conscious simplification.
         return Profile(
             language=profile.language,
             tier=profile.tier,
