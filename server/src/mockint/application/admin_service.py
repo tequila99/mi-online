@@ -26,7 +26,6 @@ from mockint.ports import (
 )
 
 MAX_PAGE = 50
-QUERY_LENGTH = (3, 64)
 
 
 class AdminNotFoundError(LookupError):
@@ -59,7 +58,7 @@ class AdminService:
         self, *, query: str = "", limit: int = 20, cursor: str | None = None
     ) -> tuple[list[UserSummary], str | None]:
         query = query.strip()
-        if query and not QUERY_LENGTH[0] <= len(query) <= QUERY_LENGTH[1]:
+        if query and not 3 <= len(query) <= 64:
             raise AdminInputError("Query must be 3 to 64 characters")
         rows = await self._users.list_users(
             query=query,

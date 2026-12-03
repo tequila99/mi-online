@@ -34,9 +34,9 @@ def encode_cursor(keyset: Keyset, *scope: object) -> str:
 def decode_cursor(cursor: str | None, *scope: object) -> Keyset | None:
     if cursor is None:
         return None
+    if len(cursor) > _MAX_LENGTH:
+        raise InvalidCursorError
     try:
-        if len(cursor) > _MAX_LENGTH:
-            raise ValueError
         at, row_id, fingerprint = (
             base64.urlsafe_b64decode(cursor.encode("ascii")).decode().split("|")
         )

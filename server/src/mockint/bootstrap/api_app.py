@@ -241,7 +241,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token_limit=settings.rate_limit_mcp_token,
         max_body=settings.mcp_max_body_bytes,
         admin_access=services.admin_access,
-        apps=apps,
+        admin_app=apps.get("admin"),
     )
     return build_app(
         services,

@@ -98,7 +98,7 @@ async def test_gate_effective_scopes_and_expiry() -> None:
         token_limit=100,
         max_body=1024,
         admin_access=access,
-        apps={"admin": application},
+        admin_app=application,
     )
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=gate),

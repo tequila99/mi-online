@@ -1,7 +1,6 @@
 import contextlib
 import json
 import logging
-from collections.abc import Mapping
 from dataclasses import replace
 from time import monotonic
 from uuid import UUID
@@ -113,10 +112,9 @@ class McpGate:
         token_limit: int,
         max_body: int,
         admin_access: AdminAccess | None = None,
-        apps: Mapping[str, ASGIApp] | None = None,
+        admin_app: ASGIApp | None = None,
     ) -> None:
-        self.app = app
-        self.apps = {"user": app, **(apps or {})}
+        self.apps = {"user": app} if admin_app is None else {"user": app, "admin": admin_app}
         self.admin_access = admin_access
         self.tokens = tokens
         self.ip = FixedWindowLimiter(ip_limit)
@@ -169,15 +167,15 @@ class McpGate:
                 return
             if "admin" in principal.scopes:
                 if (
-                    "admin" not in self.apps
-                    or self.admin_access is None
-                    or not await self.admin_access.is_admin(principal.user_id)
+                    "admin" in self.apps
+                    and self.admin_access is not None
+                    and await self.admin_access.is_admin(principal.user_id)
                 ):
+                    role = "admin"
+                else:
                     principal = replace(
                         principal, scopes=tuple(s for s in principal.scopes if s != "admin")
                     )
-                else:
-                    role = "admin"
             user_id, prefix = principal.user_id, principal.display_prefix
             retry = self.per_token.check(str(principal.token_id))
             if retry:

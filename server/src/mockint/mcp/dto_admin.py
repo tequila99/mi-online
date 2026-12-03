@@ -6,10 +6,10 @@ models make narrowing list fields safe, which mypy cannot see for invariant ``li
 """
 
 import json
-from typing import Any
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from mockint.application.diagnostics import (
     DiagnosticConfig,
@@ -246,26 +246,21 @@ class AdminTiers(BaseModel):
     tiers: list[AdminTierUsage]
 
 
+def _as_json(state: object) -> object:
+    return json.dumps(state, ensure_ascii=False) if isinstance(state, dict) else state
+
+
+# Free-form JSON is wrapped whole, after serialization.
+AuditState = Annotated[Untrusted | None, BeforeValidator(_as_json)]
+
+
 class AdminAuditRecord(AdminAuditEntry):
     token_prefix: Code
     action: Code
     target_type: Code
     target_id: Code
-    before: Untrusted | None  # type: ignore[assignment]
-    after: Untrusted | None  # type: ignore[assignment]
-
-    @classmethod
-    def of(cls, entry: AdminAuditEntry) -> "AdminAuditRecord":
-        """``before``/``after`` are wrapped whole, after JSON serialization."""
-
-        def dumped(state: dict[str, Any] | None) -> str | None:
-            return None if state is None else json.dumps(state, ensure_ascii=False)
-
-        return cls(
-            **entry.model_dump(exclude={"before", "after"}),
-            before=dumped(entry.before),
-            after=dumped(entry.after),
-        )
+    before: AuditState  # type: ignore[assignment]
+    after: AuditState  # type: ignore[assignment]
 
 
 class AdminAuditPage(BaseModel):

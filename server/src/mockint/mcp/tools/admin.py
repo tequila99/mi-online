@@ -134,5 +134,5 @@ def register_admin(server: MCPServer[None], reader: Reader, admin: AdminService)
             target_type=target_type, target_id=target_id, since=since, limit=limit, cursor=cursor
         )
         return AdminAuditPage(
-            items=[AdminAuditRecord.of(item) for item in items], next_cursor=next_cursor
+            items=[retype(AdminAuditRecord, item) for item in items], next_cursor=next_cursor
         )
