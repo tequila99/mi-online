@@ -83,7 +83,8 @@ class AdminService:
             history, blocks_limit, lambda block: (block.created_at, block.id), "blocks", user_id
         )
         quota = await self._sessions.quota(user_id, details.tier)
-        assert quota is not None  # a tier limit always yields a snapshot
+        if quota is None:  # unreachable: a tier limit always yields a snapshot
+            raise RuntimeError("Quota snapshot is missing")
         return UserCard(
             **dict(details),
             quota=quota,

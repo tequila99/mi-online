@@ -81,7 +81,8 @@ def register_admin(server: MCPServer[None], reader: Reader, admin: AdminService)
     async def admin_list_user_interviews(
         user_id: UUID, query: Query = "", limit: PageLimit = 20, cursor: UUID | None = None
     ) -> AdminInterviewPage:
-        """List a user's interviews newest first. Pass next_cursor to continue."""
+        """List a user's finished interviews newest first, as the user sees them; open
+        others by interview_id. Pass next_cursor to continue."""
         note_target(user_id)
         return retype(AdminInterviewPage, await reader.interviews(user_id, query, limit, cursor))
 

@@ -16,9 +16,10 @@ import httpx2
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, PlainSerializer
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from mockint.adapters.postgres.tables import AuthAccountRow, TelegramIdentityRow
+from mockint.adapters.postgres.tables import AuthAccountRow, TelegramIdentityRow, TierRow, UserRow
 from mockint.bootstrap.api_app import create_app
 from mockint.config import Settings
 from mockint.domain.common import utc_now
@@ -135,6 +136,12 @@ async def world(engine: AsyncEngine, migrated_url: str, tmp_path: Path) -> dict[
     for user in (admin, target, other):
         await services.users.ensure(user)
     async with async_sessionmaker(engine).begin() as db:
+        tier = TierRow(
+            code=f"t{uuid4().hex[:8]}", name=EVIL, daily_minutes=60, max_session_minutes=30
+        )
+        db.add(tier)
+        await db.flush()
+        await db.execute(update(UserRow).where(UserRow.id == target).values(tier_id=tier.id))
         db.add(AuthAccountRow(email="admin@example.com", user_id=admin, password_hash="x"))
         db.add(
             AuthAccountRow(
@@ -219,14 +226,10 @@ async def world(engine: AsyncEngine, migrated_url: str, tmp_path: Path) -> dict[
         ),
     ):
         await services.events.append(event)
-    await services.blocks.block(
-        target,
-        actor_id=admin,
-        token_prefix="prefix",
-        expires_at=None,
-        internal_note=EVIL,
-        public_reason=EVIL,
-    )
+    block = {"actor_id": admin, "token_prefix": "prefix", "internal_note": EVIL}
+    await services.blocks.block(target, expires_at=None, public_reason=EVIL, **block)
+    await services.blocks.unblock(target, actor_id=admin, token_prefix="prefix", note=EVIL)
+    await services.blocks.block(target, expires_at=None, public_reason=EVIL, **block)
     _, admin_token = await services.tokens.issue(admin, "Admin", 30, scopes=("read", "admin"))
     _, user_token = await services.tokens.issue(target, "User", 30)
     return {
@@ -347,6 +350,10 @@ async def _every_tool_wraps_untrusted_text(world: dict[str, Any], client: Client
     assert decode(card["telegram"]["display_name"]) == EVIL
     assert decode(card["active_block"]["internal_note"]) == EVIL
     assert card["blocks"][0]["id"] == card["active_block"]["id"]
+    assert decode(card["blocks"][1]["lift_note"]) == EVIL
+    assert decode(card["tier"]["name"]) == EVIL
+    tiers = {t["tier"]["code"]: t for t in results["admin_list_tiers"]["tiers"]}
+    assert tiers[card["tier"]["code"]]["users"] == 1
     assert results["admin_get_interview"]["user_id"] == target
     answer = results["admin_get_report"]["report"]["answers"][0]
     text, issue = decode(answer["text"]), answer["issues"][0]
@@ -393,7 +400,7 @@ async def _errors_cursors_and_audit_log(
     assert "args=['query']" in lines[2]
     assert "private-query" not in caplog.text
     assert MARK not in caplog.text
-    assert "outcome=ok" not in lines[3]
+    assert "outcome=error" in lines[3]
 
     foreign = await client.call(
         admin, "admin_list_user_interviews", user_id=target, cursor=str(world["foreign"])
@@ -410,6 +417,22 @@ async def _errors_cursors_and_audit_log(
         rejected = await client.call(admin, "admin_list_users", **arguments)
         assert rejected["isError"]
         assert rejected["content"][0]["text"].endswith("Invalid cursor")
+    audit = {"target_type": "user", "target_id": target}
+    first = (await client.call(admin, "admin_list_audit", limit=2, **audit))["structuredContent"]
+    second = await client.call(
+        admin, "admin_list_audit", limit=2, cursor=first["next_cursor"], **audit
+    )
+    entries = first["items"] + second["structuredContent"]["items"]
+    assert [e["action"] for e in entries] == ["block_user", "unblock_user", "block_user"]
+    assert second["structuredContent"]["next_cursor"] is None
+    for cursor, arguments in (
+        (first["next_cursor"], {}),  # the filter changed
+        (page["next_cursor"], audit),  # a cursor of another listing
+    ):
+        mismatch = await client.call(admin, "admin_list_audit", cursor=cursor, **arguments)
+        assert mismatch["content"][0]["text"].endswith("Invalid cursor")
+    future = await client.call(admin, "admin_list_audit", since="2999-01-01T00:00:00+03:00")
+    assert future["structuredContent"]["items"] == []
     rest = await client.call(admin, "admin_list_users", limit=1, cursor=page["next_cursor"])
     assert rest["structuredContent"]["items"][0]["user_id"] != page["items"][0]["user_id"]
     assert (await client.call(admin, "admin_get_user", user_id=str(uuid4())))["isError"]

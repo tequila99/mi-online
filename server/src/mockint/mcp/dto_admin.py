@@ -1,8 +1,9 @@
 """Administrative DTOs (ADR-011): every free-form string is ``Untrusted`` or ``Code``.
 
 Each model narrows a domain or user-facing model, so a field added there without a mark
-fails ``tests/test_mcp_admin_tools.py``. Values are copied with :func:`retype`. Frozen
-models make narrowing list fields safe, which mypy cannot see for invariant ``list``.
+fails ``tests/test_mcp_admin_tools.py``. Values are copied with :func:`retype` and only
+serialized, never mutated, so narrowing list fields is safe; mypy cannot see that for
+invariant ``list``, hence the ignores.
 """
 
 import json
