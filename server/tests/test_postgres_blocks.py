@@ -67,7 +67,7 @@ async def test_blocks_audit_history_and_rollback(engine: AsyncEngine) -> None:
     assert lifted
     assert lifted.lifted_at == NOW
     assert await service.unblock(user, actor_id=user, token_prefix="prefix") is None
-    assert len(await blocks.history(user)) == 1
+    assert len(await blocks.history(user, limit=50)) == 1
     audit = PostgresAdminAudit(async_sessionmaker(engine))
     entries = await audit.list(limit=50)
     assert {e.action for e in entries} == {"block_user", "unblock_user"}
@@ -77,7 +77,7 @@ async def test_blocks_audit_history_and_rollback(engine: AsyncEngine) -> None:
     assert all(e.after is not None and e.after["id"] == str(block.id) for e in entries)
     assert "secret" not in str(entries)
     assert "private lift" not in str(entries)
-    assert len(await audit.list(limit=50, before=entries[0].id)) == 1
+    assert len(await audit.list(limit=50, after=(entries[0].at, entries[0].id))) == 1
     await sessions.create(user, CONFIG)
     # Failure in the audit INSERT must roll back the mutation and suppress notification.
     notifier = AsyncMock(spec=UserNotifier)
@@ -87,7 +87,7 @@ async def test_blocks_audit_history_and_rollback(engine: AsyncEngine) -> None:
             user, actor_id=user, token_prefix="x" * 17, expires_at=None, internal_note="x"
         )
     assert await blocks.active(user, NOW) is None
-    assert len(await blocks.history(user)) == 1
+    assert len(await blocks.history(user, limit=50)) == 1
     notifier.account_blocked.assert_not_awaited()
     assert len(await audit.list(limit=50)) == 2
 
@@ -287,7 +287,7 @@ async def test_block_expiry_constraint_and_deleted_actor(engine: AsyncEngine) ->
     await service.unblock(user, actor_id=actor, token_prefix="test")
     async with db.begin() as conn:
         await conn.execute(delete(UserRow).where(UserRow.id == actor))
-    history = await blocks.history(user)
+    history = await blocks.history(user, limit=50)
     assert history[0].id == record.id
     assert history[0].created_by is None
     assert history[0].lifted_by is None
@@ -296,5 +296,5 @@ async def test_block_expiry_constraint_and_deleted_actor(engine: AsyncEngine) ->
     assert all(e.actor_id is None and e.target_id == str(user) for e in entries)
     async with db.begin() as conn:
         await conn.execute(delete(UserRow).where(UserRow.id == user))
-    assert await blocks.history(user) == []
+    assert await blocks.history(user, limit=50) == []
     assert len(await PostgresAdminAudit(db).list(limit=50)) == 2

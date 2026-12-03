@@ -18,7 +18,7 @@ from mockint.api.schemas import (
     SessionSummary,
     UserBlockedResponse,
 )
-from mockint.application.diagnostics import SessionDiagnostics, build_diagnostics
+from mockint.application.diagnostics import SessionDiagnostics, load_diagnostics
 from mockint.application.interview_assistant import (
     HintDisabledError,
     HintNotReadyError,
@@ -31,7 +31,7 @@ from mockint.application.sessions import (
     SessionNotFoundError,
 )
 from mockint.domain.blocks import UserBlockedError
-from mockint.domain.events import SessionEvent, StoredEvent, UnknownEvent
+from mockint.domain.events import SessionEvent, UnknownEvent
 from mockint.domain.quota import QuotaExceeded
 from mockint.domain.records import InterviewHistoryRecord, SessionRecord
 from mockint.domain.session import DURATION_STEP_MIN, SessionConfig
@@ -258,16 +258,8 @@ async def get_session_diagnostics(
     session = await services.sessions.get_any(session_id)
     if session is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found")
-    try:
-        events: list[StoredEvent] | None = await services.events.read(session_id)
-    except (OSError, ValueError):
-        events = None
-    report = await services.reports.get(session.user_id, session_id)
-    document = build_diagnostics(
-        session,
-        events,
-        report.status if report else None,
-        include_transcript=include_transcript,
+    document = await load_diagnostics(
+        session, services.events, services.reports, include_transcript=include_transcript
     )
     suffix = "-transcript" if include_transcript else ""
     return JSONResponse(

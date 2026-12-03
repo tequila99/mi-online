@@ -98,6 +98,7 @@ async def test_gate_effective_scopes_and_expiry() -> None:
         token_limit=100,
         max_body=1024,
         admin_access=access,
+        apps={"admin": application},
     )
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=gate),
@@ -123,4 +124,8 @@ async def test_gate_effective_scopes_and_expiry() -> None:
         tokens.verify.return_value = principal
         now[0] = 120
         directory.is_admin.side_effect = RuntimeError("database failed")
+        assert await scopes() == ["read"]
+        directory.is_admin.side_effect = None
+        gate.apps.pop("admin")  # no administrative application: the scope is dropped
+        now[0] = 180
         assert await scopes() == ["read"]

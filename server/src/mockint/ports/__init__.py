@@ -23,6 +23,7 @@ from mockint.ports.repositories import (
     UserRepository,
 )
 from mockint.ports.session_event_log import SessionEventLog
+from mockint.ports.tiers import TierRepository
 from mockint.ports.token_issuer import TokenIssuer
 
 __all__ = [
@@ -44,6 +45,7 @@ __all__ = [
     "ReportRepository",
     "SessionEventLog",
     "SessionRepository",
+    "TierRepository",
     "TokenIssuer",
     "TtlCache",
     "TurnRepository",

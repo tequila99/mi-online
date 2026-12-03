@@ -4,6 +4,7 @@ from uuid import UUID
 
 from mockint.domain.blocks import UserBlock
 from mockint.ports.admin_audit import AdminAuditEntry
+from mockint.ports.repositories import Keyset
 
 
 class BlockRepository(Protocol):
@@ -18,4 +19,8 @@ class BlockRepository(Protocol):
     async def unblock(
         self, user_id: UUID, actor_id: UUID, note: str | None, audit: AdminAuditEntry
     ) -> UserBlock | None: ...
-    async def history(self, user_id: UUID) -> list[UserBlock]: ...
+    async def history(
+        self, user_id: UUID, *, limit: int, after: Keyset | None = None
+    ) -> list[UserBlock]:
+        """Newest first by ``(created_at, id)``."""
+        ...

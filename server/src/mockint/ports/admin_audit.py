@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from mockint.ports.repositories import Keyset
+
 
 class AdminAuditEntry(BaseModel):
     id: UUID
@@ -19,4 +21,14 @@ class AdminAuditEntry(BaseModel):
 
 class AdminAuditRepository(Protocol):
     async def add(self, entry: AdminAuditEntry) -> None: ...
-    async def list(self, *, limit: int, before: UUID | None = None) -> list[AdminAuditEntry]: ...
+    async def list(
+        self,
+        *,
+        limit: int,
+        after: Keyset | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        since: datetime | None = None,
+    ) -> list[AdminAuditEntry]:
+        """Newest first by ``(at, id)``; ``since`` is inclusive."""
+        ...

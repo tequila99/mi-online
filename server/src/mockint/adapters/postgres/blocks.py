@@ -2,25 +2,29 @@ from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, and_, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mockint.adapters.postgres.tables import AdminAuditRow, UserBlockRow, UserRow
 from mockint.domain.blocks import AlreadyBlockedError, UserBlock, UserBlockedError
 from mockint.domain.common import utc_now
 from mockint.ports.admin_audit import AdminAuditEntry
+from mockint.ports.repositories import Keyset
 
 type Factory = async_sessionmaker[AsyncSession]
+
+
+def in_force(now: datetime) -> ColumnElement[bool]:
+    return and_(
+        UserBlockRow.lifted_at.is_(None),
+        or_(UserBlockRow.expires_at.is_(None), UserBlockRow.expires_at > now),
+    )
 
 
 async def active_row(db: AsyncSession, user_id: UUID, now: datetime) -> UserBlockRow | None:
     return await db.scalar(
         select(UserBlockRow)
-        .where(
-            UserBlockRow.user_id == user_id,
-            UserBlockRow.lifted_at.is_(None),
-            or_(UserBlockRow.expires_at.is_(None), UserBlockRow.expires_at > now),
-        )
+        .where(UserBlockRow.user_id == user_id, in_force(now))
         .order_by(UserBlockRow.created_at.desc(), UserBlockRow.id.desc())
         .limit(1)
     )
@@ -95,11 +99,17 @@ class PostgresBlocks:
             db.add(audit_row(audit, now, before, after))
         return after
 
-    async def history(self, user_id: UUID) -> list[UserBlock]:
+    async def history(
+        self, user_id: UUID, *, limit: int, after: Keyset | None = None
+    ) -> list[UserBlock]:
+        query = (
+            select(UserBlockRow)
+            .where(UserBlockRow.user_id == user_id)
+            .order_by(UserBlockRow.created_at.desc(), UserBlockRow.id.desc())
+            .limit(limit)
+        )
+        if after is not None:
+            query = query.where(tuple_(UserBlockRow.created_at, UserBlockRow.id) < after)
         async with self._factory() as db:
-            rows = await db.scalars(
-                select(UserBlockRow)
-                .where(UserBlockRow.user_id == user_id)
-                .order_by(UserBlockRow.created_at.desc(), UserBlockRow.id.desc())
-            )
+            rows = await db.scalars(query)
             return [UserBlock.model_validate(row, from_attributes=True) for row in rows]

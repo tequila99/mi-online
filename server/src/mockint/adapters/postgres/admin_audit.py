@@ -1,11 +1,11 @@
-from uuid import UUID
+from datetime import datetime
 
 from sqlalchemy import select, tuple_
-from sqlalchemy.orm import aliased
 
 from mockint.adapters.postgres.repositories import Factory
 from mockint.adapters.postgres.tables import AdminAuditRow
 from mockint.ports.admin_audit import AdminAuditEntry
+from mockint.ports.repositories import Keyset
 
 
 class PostgresAdminAudit:
@@ -16,20 +16,27 @@ class PostgresAdminAudit:
         async with self._factory.begin() as db:
             db.add(AdminAuditRow(**entry.model_dump()))
 
-    async def list(self, *, limit: int, before: UUID | None = None) -> list[AdminAuditEntry]:
-        query = (
-            select(AdminAuditRow)
-            .order_by(AdminAuditRow.at.desc(), AdminAuditRow.id.desc())
-            .limit(limit)
-        )
-        if before is not None:
-            marker = aliased(AdminAuditRow)
-            query = query.where(
-                tuple_(AdminAuditRow.at, AdminAuditRow.id)
-                < select(marker.at, marker.id).where(marker.id == before).scalar_subquery()
-            )
+    async def list(
+        self,
+        *,
+        limit: int,
+        after: Keyset | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        since: datetime | None = None,
+    ) -> list[AdminAuditEntry]:
+        row = AdminAuditRow
+        query = select(row).order_by(row.at.desc(), row.id.desc()).limit(limit)
+        if after is not None:
+            query = query.where(tuple_(row.at, row.id) < after)
+        if target_type is not None:
+            query = query.where(row.target_type == target_type)
+        if target_id is not None:
+            query = query.where(row.target_id == target_id)
+        if since is not None:
+            query = query.where(row.at >= since)
         async with self._factory() as db:
             return [
-                AdminAuditEntry.model_validate(row, from_attributes=True)
-                for row in await db.scalars(query)
+                AdminAuditEntry.model_validate(r, from_attributes=True)
+                for r in await db.scalars(query)
             ]

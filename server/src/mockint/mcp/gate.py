@@ -1,6 +1,7 @@
 import contextlib
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import replace
 from time import monotonic
 from uuid import UUID
@@ -11,7 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mockint.application.personal_tokens import PersonalTokenService
 from mockint.application.rate_limit import FixedWindowLimiter
-from mockint.mcp.context import principal_context
+from mockint.mcp.context import RequestState, principal_context, request_context
 from mockint.ports.admin import AdminAccess
 from mockint.ports.personal_tokens import TokenRejected
 
@@ -27,6 +28,15 @@ _NAMES = {
     "review_interview",
     "my_progress",
     "prep_plan",
+    "admin_list_users",
+    "admin_get_user",
+    "admin_list_user_interviews",
+    "admin_get_interview",
+    "admin_get_report",
+    "admin_get_transcript",
+    "admin_get_diagnostics",
+    "admin_list_tiers",
+    "admin_list_audit",
 }
 _ARGUMENTS = {
     "interview_id",
@@ -40,7 +50,14 @@ _ARGUMENTS = {
     "goal",
     "deadline",
     "period",
+    "user_id",
+    "blocks_cursor",
+    "include_text",
+    "target_type",
+    "target_id",
 }
+# Enough for any regular JSON-RPC reply; a larger one is logged as "unknown", never "ok".
+_MAX_AUDITED_RESPONSE = 1 << 20
 
 
 def _audit_fields(body: bytearray) -> tuple[str, str, list[str], list[UUID]]:
@@ -58,7 +75,7 @@ def _audit_fields(body: bytearray) -> tuple[str, str, list[str], list[UUID]]:
     arguments = arguments if isinstance(arguments, dict) else {}
     keys = sorted(_ARGUMENTS.intersection(arguments))
     ids = []
-    for key in ("interview_id", "interview", "cursor"):
+    for key in ("interview_id", "interview", "cursor", "user_id"):
         value = arguments.get(key)
         if isinstance(value, str) and len(value) == 36:
             with contextlib.suppress(ValueError):
@@ -69,6 +86,20 @@ def _audit_fields(body: bytearray) -> tuple[str, str, list[str], list[UUID]]:
         keys,
         ids,
     )
+
+
+def _rpc_outcome(body: bytes | None) -> str:
+    """A tool error and a JSON-RPC error both arrive with HTTP 200."""
+    try:
+        payload = json.loads(body) if body is not None else None
+    except (ValueError, RecursionError):
+        payload = None
+    if not isinstance(payload, dict):
+        return "unknown"
+    result = payload.get("result")
+    if "error" in payload or (isinstance(result, dict) and result.get("isError") is True):
+        return "error"
+    return "ok" if isinstance(result, dict) else "unknown"
 
 
 class McpGate:
@@ -82,10 +113,10 @@ class McpGate:
         token_limit: int,
         max_body: int,
         admin_access: AdminAccess | None = None,
-        apps: dict[str, ASGIApp] | None = None,
+        apps: Mapping[str, ASGIApp] | None = None,
     ) -> None:
         self.app = app
-        self.apps = apps or {"user": app, "admin": app}
+        self.apps = {"user": app, **(apps or {})}
         self.admin_access = admin_access
         self.tokens = tokens
         self.ip = FixedWindowLimiter(ip_limit)
@@ -104,6 +135,9 @@ class McpGate:
         user_id: UUID | str = "-"
         prefix = "-"
         role = "user"
+        state = RequestState()
+        response = bytearray()
+        overflow = False
 
         async def reject(code: int, message: str, **headers: str) -> None:
             nonlocal status
@@ -134,8 +168,10 @@ class McpGate:
                 )
                 return
             if "admin" in principal.scopes:
-                if self.admin_access is None or not await self.admin_access.is_admin(
-                    principal.user_id
+                if (
+                    "admin" not in self.apps
+                    or self.admin_access is None
+                    or not await self.admin_access.is_admin(principal.user_id)
                 ):
                     principal = replace(
                         principal, scopes=tuple(s for s in principal.scopes if s != "admin")
@@ -165,20 +201,27 @@ class McpGate:
                 return {"type": "http.request", "body": bytes(body), "more_body": False}
 
             async def send_with_status(message: Message) -> None:
-                nonlocal status
+                nonlocal status, overflow
                 if message["type"] == "http.response.start":
                     status = message["status"]
                     message["headers"] = [
                         *message.get("headers", []),
                         (b"cache-control", b"no-store"),
                     ]
+                elif message["type"] == "http.response.body" and not overflow:
+                    chunk = message.get("body", b"")
+                    overflow = len(response) + len(chunk) > _MAX_AUDITED_RESPONSE
+                    response.extend(b"" if overflow else chunk)
                 await send(message)
 
-            context_token = principal_context.set(principal)
+            principal_token = principal_context.set(principal)
+            # One mutable state per request: the SDK's child tasks see the same object.
+            state_token = request_context.set(state)
             try:
                 await self.apps[role](scope, replay, send_with_status)
             finally:
-                principal_context.reset(context_token)
+                request_context.reset(state_token)
+                principal_context.reset(principal_token)
         except ClientDisconnect:
             status = 499
         finally:
@@ -188,10 +231,12 @@ class McpGate:
             outcome = {401: "denied", 429: "rate_limited"}.get(
                 status, "ok" if status < 400 else "error"
             )
+            if status == 200:
+                outcome = _rpc_outcome(None if overflow else bytes(response))
             _LOG.info(
                 "mcp_call role=%s outcome=%s status=%d user_id=%s token=%s "
                 "client=%r method=%s name=%s "
-                "args=%s ids=%s duration_ms=%d ip=%s",
+                "args=%s ids=%s target_user=%s duration_ms=%d ip=%s",
                 role,
                 outcome,
                 status,
@@ -202,6 +247,7 @@ class McpGate:
                 name,
                 args,
                 ids,
+                state.target_user or "-",
                 int((monotonic() - start) * 1000),
                 ip,
             )

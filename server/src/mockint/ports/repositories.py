@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
+from mockint.domain.admin import UserDetails, UserSummary
 from mockint.domain.quota import TierLimit, UserProfile
 from mockint.domain.records import (
     CVRecord,
@@ -18,6 +19,9 @@ from mockint.domain.records import (
 )
 from mockint.domain.session import SessionConfigSnapshot
 
+Keyset = tuple[datetime, UUID]
+"""Position after a row in ``(time DESC, id DESC)`` order."""
+
 
 class CVNotFoundError(LookupError):
     pass
@@ -32,6 +36,14 @@ class UserRepository(Protocol):
     async def ensure(self, user_id: UUID) -> UserRecord:
         """Return the user, creating it when missing (the default MVP user)."""
         ...
+
+    async def list_users(
+        self, *, query: str, limit: int, after: Keyset | None, now: datetime
+    ) -> list[UserSummary]:
+        """Newest first; ``query`` is a literal substring of email or Telegram names."""
+        ...
+
+    async def details(self, user_id: UUID) -> UserDetails | None: ...
 
 
 @runtime_checkable

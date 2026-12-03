@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request, status
 
+from mockint.application.admin_service import AdminService
 from mockint.application.blocks import BlockService
 from mockint.application.cv import CVService
 from mockint.application.personal_tokens import PersonalTokenService
@@ -51,6 +52,7 @@ class Services:
     user_id: UUID
     blocks: BlockService | None = None
     admin_access: AdminAccess | None = None
+    admin: AdminService | None = None
     notifier: UserNotifier | None = None
     tokens: PersonalTokenService | None = None
     mcp_enabled: bool = False
