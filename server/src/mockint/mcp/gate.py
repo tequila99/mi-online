@@ -1,6 +1,7 @@
 import contextlib
 import json
 import logging
+from dataclasses import replace
 from time import monotonic
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mockint.application.personal_tokens import PersonalTokenService
 from mockint.application.rate_limit import FixedWindowLimiter
 from mockint.mcp.context import principal_context
+from mockint.ports.admin import AdminAccess
 from mockint.ports.personal_tokens import TokenRejected
 
 _LOG = logging.getLogger("mockint.mcp.audit")
@@ -79,8 +81,12 @@ class McpGate:
         failure_limit: int,
         token_limit: int,
         max_body: int,
+        admin_access: AdminAccess | None = None,
+        apps: dict[str, ASGIApp] | None = None,
     ) -> None:
         self.app = app
+        self.apps = apps or {"user": app, "admin": app}
+        self.admin_access = admin_access
         self.tokens = tokens
         self.ip = FixedWindowLimiter(ip_limit)
         self.failures = FixedWindowLimiter(failure_limit)
@@ -97,6 +103,7 @@ class McpGate:
         ids: list[UUID] = []
         user_id: UUID | str = "-"
         prefix = "-"
+        role = "user"
 
         async def reject(code: int, message: str, **headers: str) -> None:
             nonlocal status
@@ -126,6 +133,15 @@ class McpGate:
                     **{"WWW-Authenticate": 'Bearer error="invalid_token"'},
                 )
                 return
+            if "admin" in principal.scopes:
+                if self.admin_access is None or not await self.admin_access.is_admin(
+                    principal.user_id
+                ):
+                    principal = replace(
+                        principal, scopes=tuple(s for s in principal.scopes if s != "admin")
+                    )
+                else:
+                    role = "admin"
             user_id, prefix = principal.user_id, principal.display_prefix
             retry = self.per_token.check(str(principal.token_id))
             if retry:
@@ -160,7 +176,7 @@ class McpGate:
 
             context_token = principal_context.set(principal)
             try:
-                await self.app(scope, replay, send_with_status)
+                await self.apps[role](scope, replay, send_with_status)
             finally:
                 principal_context.reset(context_token)
         except ClientDisconnect:
@@ -173,8 +189,10 @@ class McpGate:
                 status, "ok" if status < 400 else "error"
             )
             _LOG.info(
-                "mcp_call outcome=%s status=%d user_id=%s token=%s client=%r method=%s name=%s "
+                "mcp_call role=%s outcome=%s status=%d user_id=%s token=%s "
+                "client=%r method=%s name=%s "
                 "args=%s ids=%s duration_ms=%d ip=%s",
+                role,
                 outcome,
                 status,
                 user_id,

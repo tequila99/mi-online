@@ -40,8 +40,10 @@ class PersonalTokenService:
         self.max_active = max_active
 
     async def issue(
-        self, user_id: UUID, name: str, ttl_days: int
+        self, user_id: UUID, name: str, ttl_days: int, *, scopes: tuple[str, ...] = ("read",)
     ) -> tuple[PersonalTokenRecord, str]:
+        if scopes not in {("read",), ("read", "admin")}:
+            raise ValueError("Invalid token scopes")
         name = name.strip()
         if not 1 <= len(name) <= 64 or ttl_days not in {30, 90, 365}:
             raise ValueError("Invalid token name or lifetime")
@@ -49,7 +51,7 @@ class PersonalTokenService:
         raw = _PREFIX + body + _checksum(body)
         now = datetime.now(UTC)
         record = PersonalTokenRecord(
-            uuid4(), user_id, name, raw[:16], ("read",), now, now + timedelta(days=ttl_days)
+            uuid4(), user_id, name, raw[:16], scopes, now, now + timedelta(days=ttl_days)
         )
         await self.repository.create(record, sha256(raw.encode()).hexdigest(), self.max_active)
         return record, raw

@@ -3021,6 +3021,46 @@
         "title": "TopicScore",
         "type": "object"
       },
+      "UserBlockedResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "user_blocked",
+            "default": "user_blocked",
+            "title": "Code",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "required": [
+          "reason",
+          "until"
+        ],
+        "title": "UserBlockedResponse",
+        "type": "object"
+      },
       "UserRequestEvent": {
         "properties": {
           "id": {
@@ -5466,6 +5506,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserBlockedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -6166,6 +6216,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserBlockedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {

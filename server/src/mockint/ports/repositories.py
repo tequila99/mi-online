@@ -61,7 +61,13 @@ class SessionRepository(Protocol):
 
     async def reserve(
         self, user_id: UUID, session_id: UUID, limit: TierLimit | None
-    ) -> SessionRecord | None: ...
+    ) -> SessionRecord | None:
+        """Atomically reject a blocked user's CREATED session, even with no quota limit.
+
+        Serialize with block/unblock on the user; read the clock after acquiring its lock.
+        Running sessions may reconnect. Raise UserBlockedError before changing reservations.
+        """
+        ...
 
     async def release_stale_reservations(self, reserved_before: datetime) -> int:
         """Free the minutes of never-started sessions whose last token was issued earlier."""
@@ -69,7 +75,12 @@ class SessionRepository(Protocol):
 
     async def create(
         self, user_id: UUID, config: SessionConfigSnapshot, cv_id: UUID | None = None
-    ) -> SessionRecord: ...
+    ) -> SessionRecord:
+        """Atomically check blocks and insert under user lock, before locking the CV.
+
+        Raise UserBlockedError for active blocks; no caller may bypass this check.
+        """
+        ...
 
     async def get(self, user_id: UUID, session_id: UUID) -> SessionRecord | None: ...
 

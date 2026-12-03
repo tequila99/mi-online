@@ -1,5 +1,6 @@
 from uuid import UUID, uuid4
 
+from mockint.application.blocks import BlockService
 from mockint.application.interview_assistant import (
     HintDisabledError,
     HintNotReadyError,
@@ -34,9 +35,11 @@ class SessionService:
         events: SessionEventLog,
         tokens: TokenIssuer,
         assistant: InterviewAssistant,
+        blocks: BlockService | None = None,
     ) -> None:
         self._sessions, self._cvs, self._events, self._tokens = sessions, cvs, events, tokens
         self._assistant = assistant
+        self._blocks = blocks
 
     async def create(
         self,
@@ -47,6 +50,8 @@ class SessionService:
         limit: TierLimit | None,
     ) -> SessionRecord:
         """Freeze the config as a snapshot (plan S3); the CV must belong to the user."""
+        if self._blocks is not None:
+            await self._blocks.ensure_not_blocked(user_id, utc_now())
         if limit is not None:
             check_duration(await self._snapshot(user_id, limit), config.duration_min)
         if cv_id is not None and await self._cvs.get(user_id, cv_id) is None:

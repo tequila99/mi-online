@@ -10,10 +10,13 @@ from mockint import __version__
 from mockint.adapters.groq_tts import GroqWordingSynthesizer
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
+from mockint.adapters.memory_cache import InMemoryTtlCache
 from mockint.adapters.notifier import AccountNotifier
 from mockint.adapters.notisend import NotiSendMailer
 from mockint.adapters.null_pronunciation import NullPronunciationScorer
+from mockint.adapters.postgres.admin import PostgresAdminDirectory
 from mockint.adapters.postgres.auth import PostgresAuth
+from mockint.adapters.postgres.blocks import PostgresBlocks
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.job_queue import PostgresJobQueue
 from mockint.adapters.postgres.login_ticket import PostgresLoginTickets
@@ -31,6 +34,8 @@ from mockint.adapters.pypdf_text import PypdfTextExtractor
 from mockint.adapters.telegram_bot import TelegramBot
 from mockint.api.app import build_app
 from mockint.api.deps import Services
+from mockint.application.admin_access import CachedAdminAccess
+from mockint.application.blocks import BlockService
 from mockint.application.cv import CVService
 from mockint.application.interview_assistant import InterviewAssistant
 from mockint.application.personal_tokens import PersonalTokenService
@@ -73,7 +78,21 @@ def build_services(settings: Settings) -> Services:
         if jwt_secret
         else None
     )
+    notifier = AccountNotifier(
+        db,
+        NotiSendMailer(settings.notisend_api_key.get_secret_value(), settings.from_email),
+        TelegramBot(settings.bot_token_list),
+        settings.app_url.rstrip("/") + "/#/settings",
+    )
+    blocks = BlockService(PostgresBlocks(db), notifier)
+    admin_access = CachedAdminAccess(
+        PostgresAdminDirectory(db, settings.admin_email_set),
+        InMemoryTtlCache(settings.admin_cache_max_keys),
+        settings.admin_cache_ttl_s,
+    )
     return Services(
+        blocks=blocks,
+        admin_access=admin_access,
         blob_store=blobs,
         pronunciation=NullPronunciationScorer(),
         users=PostgresUserRepository(db),
@@ -94,6 +113,7 @@ def build_services(settings: Settings) -> Services:
         ),
         session_service=SessionService(
             sessions=sessions,
+            blocks=blocks,
             cvs=cvs,
             events=events,
             tokens=tokens,
@@ -104,12 +124,7 @@ def build_services(settings: Settings) -> Services:
             ),
         ),
         user_id=settings.default_user_id,
-        notifier=AccountNotifier(
-            db,
-            NotiSendMailer(settings.notisend_api_key.get_secret_value(), settings.from_email),
-            TelegramBot(settings.bot_token_list),
-            settings.app_url.rstrip("/") + "/#/settings",
-        ),
+        notifier=notifier,
         tokens=PersonalTokenService(
             PostgresPersonalTokens(db, settings.allowed_emails, settings.allowed_username_set),
             settings.mcp_token_max_active,
@@ -196,6 +211,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         failure_limit=settings.rate_limit_mcp_auth_fail_ip,
         token_limit=settings.rate_limit_mcp_token,
         max_body=settings.mcp_max_body_bytes,
+        admin_access=services.admin_access,
     )
     return build_app(
         services,

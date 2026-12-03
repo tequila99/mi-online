@@ -4,7 +4,7 @@ Every query filters by ``user_id`` (plan D6): isolation is enforced here until R
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -28,6 +28,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.selectable import Exists
 
 from mockint.adapters.postgres import tables as t
+from mockint.adapters.postgres.blocks import ensure_not_blocked
 from mockint.domain.common import utc_now
 from mockint.domain.quota import TierLimit, UserProfile, check_duration, day_bounds, snapshot
 from mockint.domain.records import (
@@ -143,13 +144,18 @@ class PostgresCVRepository:
 
 
 class PostgresSessionRepository:
-    def __init__(self, factory: Factory) -> None:
-        self._factory = factory
+    def __init__(self, factory: Factory, clock: Callable[[], datetime] = utc_now) -> None:
+        self._factory, self._clock = factory, clock
 
     async def create(
         self, user_id: UUID, config: SessionConfigSnapshot, cv_id: UUID | None = None
     ) -> SessionRecord:
         async with self._factory.begin() as db:
+            await db.scalar(
+                select(t.UserRow).where(t.UserRow.id == user_id).with_for_update(key_share=True)
+            )
+            now = self._clock()
+            await ensure_not_blocked(db, user_id, now)
             if cv_id is not None and not await _owned(db, t.CVRow, user_id, cv_id, for_update=True):
                 raise CVNotFoundError(str(cv_id))
             row = t.SessionRow(
@@ -158,7 +164,7 @@ class PostgresSessionRepository:
                 cv_id=cv_id,
                 config=config.model_dump(mode="json"),
                 status=SessionStatus.CREATED,
-                created_at=utc_now(),
+                created_at=now,
             )
             db.add(row)
             await db.flush()
@@ -226,7 +232,8 @@ class PostgresSessionRepository:
             # Active: reconnecting to a running interview; closed: the service rejects it.
             if row.status != SessionStatus.CREATED:
                 return _session(row)
-            now = utc_now()
+            now = self._clock()
+            await ensure_not_blocked(db, user_id, now)
             start, end = day_bounds(now)
             # A reservation from an earlier day is checked again, so it cannot be carried over.
             if (row.reserved_at is None or row.reserved_at < start) and limit is not None:

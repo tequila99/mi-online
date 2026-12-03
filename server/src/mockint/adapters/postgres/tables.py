@@ -297,3 +297,41 @@ class PersonalTokenRow(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = _ts(nullable=True)
     revoked_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
+class UserBlockRow(Base):
+    __tablename__ = "user_block"
+    __table_args__ = (
+        CheckConstraint(
+            "expires_at IS NULL OR expires_at > created_at", name="expires_after_created"
+        ),
+        Index("ix_user_block_history", "user_id", text("created_at DESC")),
+        Index("ix_user_block_active", "user_id", postgresql_where=text("lifted_at IS NULL")),
+    )
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = _ts()
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
+    expires_at: Mapped[datetime | None] = _ts(nullable=True)
+    internal_note: Mapped[str] = mapped_column(Text)
+    public_reason: Mapped[str | None] = mapped_column(Text)
+    lifted_at: Mapped[datetime | None] = _ts(nullable=True)
+    lifted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
+    lift_note: Mapped[str | None] = mapped_column(Text)
+
+
+class AdminAuditRow(Base):
+    __tablename__ = "admin_audit"
+    __table_args__ = (
+        Index("ix_admin_audit_at_id", text("at DESC"), "id"),
+        Index("ix_admin_audit_target", "target_type", "target_id", text("at DESC")),
+    )
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    at: Mapped[datetime] = _ts()
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    action: Mapped[str] = mapped_column(String(48))
+    target_type: Mapped[str] = mapped_column(String(16))
+    target_id: Mapped[str] = mapped_column(String(64))
+    before: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    after: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))

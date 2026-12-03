@@ -147,3 +147,9 @@ class TicketPreview(StrictModel):
 
 class TicketRedeemed(StrictModel):
     return_to: str
+
+
+class UserBlockedResponse(StrictModel):
+    code: Literal["user_blocked"] = "user_blocked"
+    reason: str | None
+    until: AwareDatetime | None

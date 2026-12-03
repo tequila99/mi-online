@@ -1,3 +1,4 @@
+import { blockedMessage, isBlockedError } from '@/features/interviews/blocked'
 import { useInterval } from 'quasar'
 import {
   ConnectionState,
@@ -262,6 +263,11 @@ export function useLiveSession(sessionId: () => string) {
     if (disposed) return
     if (!data) {
       await disconnectRoom()
+      if (isBlockedError(err)) {
+        error.value = blockedMessage(err)
+        phase.value = 'idle'
+        return
+      }
       if (isQuotaError(err)) {
         error.value = quotaMessage(err)
         phase.value = 'idle'

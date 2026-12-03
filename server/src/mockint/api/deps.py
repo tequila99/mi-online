@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request, status
 
+from mockint.application.blocks import BlockService
 from mockint.application.cv import CVService
 from mockint.application.personal_tokens import PersonalTokenService
 from mockint.application.sessions import SessionService
@@ -23,6 +24,7 @@ from mockint.ports import (
     TurnRepository,
     UserRepository,
 )
+from mockint.ports.admin import AdminAccess
 from mockint.ports.auth import AuthRejected, AuthService, LoginTicketService, TelegramAuthService
 from mockint.ports.notifications import UserNotifier
 
@@ -47,6 +49,8 @@ class Services:
     session_service: SessionService
     # Identity for the legacy owner key and explicit local open mode.
     user_id: UUID
+    blocks: BlockService | None = None
+    admin_access: AdminAccess | None = None
     notifier: UserNotifier | None = None
     tokens: PersonalTokenService | None = None
     mcp_enabled: bool = False

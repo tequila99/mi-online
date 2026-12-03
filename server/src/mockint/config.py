@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     # Comma-separated emails allowed to register and sign in; empty closes the sign-in.
     auth_allowed_emails: str = ""
     # Emails that may download interview diagnostics; read at startup, empty disables the privilege.
+    admin_cache_ttl_s: float = Field(default=60, gt=0)
+    admin_cache_max_keys: int = Field(default=10000, gt=0)
     admin_emails: str = ""
 
     mcp_enabled: bool = True
