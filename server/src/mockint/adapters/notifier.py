@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from html import escape
 from uuid import UUID
 
@@ -104,7 +104,9 @@ class AccountNotifier:
             )
         )
         text += (" Until: " if english else " До: ") + (
-            expires_at.isoformat() if expires_at else ("indefinitely" if english else "бессрочно")
+            expires_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+            if expires_at
+            else ("indefinitely" if english else "бессрочно")
         )
         if public_reason:
             text += (" Reason: " if english else " Причина: ") + public_reason

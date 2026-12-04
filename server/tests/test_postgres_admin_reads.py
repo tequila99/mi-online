@@ -6,6 +6,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from mockint.adapters.postgres.admin_audit import PostgresAdminAudit
+from mockint.adapters.postgres.audit_rows import audit_row
 from mockint.adapters.postgres.blocks import PostgresBlocks
 from mockint.adapters.postgres.repositories import PostgresUserRepository
 from mockint.adapters.postgres.tables import (
@@ -151,22 +152,32 @@ async def test_block_history_pages(engine: AsyncEngine) -> None:
 
 @pytest.mark.parametrize("page_size", [1, 2, 5])
 async def test_audit_filters_and_equal_timestamps(engine: AsyncEngine, page_size: int) -> None:
-    audit = PostgresAdminAudit(async_sessionmaker(engine))
+    factory = async_sessionmaker(engine)
+    audit = PostgresAdminAudit(factory)
     target = uuid4()
     for i in range(4):
-        await audit.add(
-            AdminAuditEntry(
-                id=uuid4(),
-                at=T0 if i < 3 else T0 - timedelta(days=1),
-                actor_id=None,
-                token_prefix="p",
-                action="block_user",
-                target_type="user" if i else "tier",
-                target_id=str(target) if i else "free",
-                before=None,
-                after={"i": i},
-            )
+        entry = AdminAuditEntry(
+            id=uuid4(),
+            at=T0,
+            actor_id=None,
+            token_prefix="p",
+            action="block_user",
+            target_type="user",
+            target_id="",
+            before=None,
+            after=None,
         )
+        async with factory.begin() as db:
+            db.add(
+                audit_row(
+                    entry,
+                    at=T0 if i < 3 else T0 - timedelta(days=1),
+                    target_type="user" if i else "tier",
+                    target_id=str(target) if i else "free",
+                    before=None,
+                    after={"i": i},
+                )
+            )
     everything = await audit.list(limit=50)
     assert [e.at for e in everything] == sorted((e.at for e in everything), reverse=True)
     collected = []

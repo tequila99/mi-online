@@ -50,6 +50,8 @@ class BlockService:
         audit = self._audit(actor_id, token_prefix, "block_user", user_id)
         block = await self.repository.block(block, audit, expected=expected)
         # The repository returns only after commit; rolled-back operations never notify.
+        # Delivery is best-effort: a failed send or a restart before the task runs loses the
+        # notice, and the block itself cannot be re-applied to resend it.
         if self.notifier is not None:
             task = asyncio.create_task(self._notify(self.notifier, block))
             self._tasks.add(task)

@@ -50,6 +50,8 @@ class SessionService:
         limit: TierLimit | None,
     ) -> SessionRecord:
         """Freeze the config as a snapshot (plan S3); the CV must belong to the user."""
+        # Early rejection: a blocked user must not cost a model call (the scenario naming below).
+        # The authoritative, locked check is in the repository's create/reserve.
         if self._blocks is not None:
             await self._blocks.ensure_not_blocked(user_id, utc_now())
         if limit is not None:

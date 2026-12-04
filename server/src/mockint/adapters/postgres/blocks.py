@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, and_, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from mockint.adapters.postgres.audit_rows import audit_row
 from mockint.adapters.postgres.tables import AdminAuditRow, UserBlockRow, UserRow
 from mockint.domain.admin import AdminMutationError
 from mockint.domain.blocks import AlreadyBlockedError, BlockSnapshot, UserBlock, UserBlockedError
@@ -42,20 +43,16 @@ def audit_state(block: UserBlock) -> dict[str, object]:
     return block.model_dump(mode="json", exclude={"internal_note", "lift_note"})
 
 
-def audit_row(
+def block_audit_row(
     entry: AdminAuditEntry, now: datetime, before: UserBlock | None, after: UserBlock
 ) -> AdminAuditRow:
-    return AdminAuditRow(
-        **(
-            entry.model_dump()
-            | {
-                "at": now,
-                "target_type": "user",
-                "target_id": str(after.user_id),
-                "before": audit_state(before) if before else None,
-                "after": audit_state(after),
-            }
-        )
+    return audit_row(
+        entry,
+        at=now,
+        target_type="user",
+        target_id=str(after.user_id),
+        before=audit_state(before) if before else None,
+        after=audit_state(after),
     )
 
 
@@ -93,7 +90,7 @@ class PostgresBlocks:
                 raise AlreadyBlockedError("User already blocked")
             block = block.model_copy(update={"created_at": now})
             db.add(UserBlockRow(**block.model_dump()))
-            db.add(audit_row(audit, now, None, block))
+            db.add(block_audit_row(audit, now, None, block))
         return block
 
     async def unblock(
@@ -108,7 +105,7 @@ class PostgresBlocks:
             before = UserBlock.model_validate(row, from_attributes=True)
             row.lifted_at, row.lifted_by, row.lift_note = now, actor_id, note
             after = UserBlock.model_validate(row, from_attributes=True)
-            db.add(audit_row(audit, now, before, after))
+            db.add(block_audit_row(audit, now, before, after))
         return after
 
     async def history(

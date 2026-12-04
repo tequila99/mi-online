@@ -29,10 +29,13 @@ class Settings(BaseSettings):
     from_email: str = ""
     # Comma-separated emails allowed to register and sign in; empty closes the sign-in.
     auth_allowed_emails: str = ""
-    # Emails that may download interview diagnostics; read at startup, empty disables the privilege.
+    # Comma-separated emails of administrators: they may download interview diagnostics and
+    # receive admin-scoped MCP tokens. Read at startup; empty disables the privilege.
+    admin_emails: str = ""
+    # Admin rights are cached in memory, so a revoked admin keeps access up to this long.
     admin_cache_ttl_s: float = Field(default=60, gt=0)
     admin_cache_max_keys: int = Field(default=10000, gt=0)
-    admin_emails: str = ""
+    # Lifetime of a preview confirmation before the admin must request a new preview.
     admin_confirm_ttl_s: float = Field(default=300, gt=0)
     admin_confirm_max_keys: int = Field(default=10000, gt=0)
 

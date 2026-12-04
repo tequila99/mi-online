@@ -12,10 +12,6 @@ class PostgresAdminAudit:
     def __init__(self, factory: Factory) -> None:
         self._factory = factory
 
-    async def add(self, entry: AdminAuditEntry) -> None:
-        async with self._factory.begin() as db:
-            db.add(AdminAuditRow(**entry.model_dump()))
-
     async def list(
         self,
         *,

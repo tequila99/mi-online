@@ -80,12 +80,21 @@ def _service(**repositories: Any) -> AdminService:
         (lambda s: s.list_users(limit=0), "limit"),
         (lambda s: s.audit(limit=51), "limit"),
         (lambda s: s.audit(since=datetime(2026, 1, 1)), "time zone"),  # noqa: DTZ001
+        (lambda s: s.audit(target_type="user", target_id="not-a-uuid"), "user UUID"),
     ],
 )
 async def test_input_errors_do_not_echo_input(call: Any, message: str) -> None:
     with pytest.raises(AdminInputError, match=message) as error:
         await call(_service())
     assert "xxx" not in str(error.value)
+
+
+async def test_audit_user_id_is_normalized() -> None:
+    user = uuid4()
+    audit = AsyncMock()
+    audit.list.return_value = []
+    await _service(audit=audit).audit(target_type="user", target_id=user.hex.upper())
+    assert audit.list.await_args.kwargs["target_id"] == str(user)
 
 
 async def test_block_history_cursor_belongs_to_its_user() -> None:

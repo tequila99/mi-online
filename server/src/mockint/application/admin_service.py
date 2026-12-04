@@ -121,6 +121,12 @@ class AdminService:
     ) -> tuple[list[AdminAuditEntry], str | None]:
         if since is not None and since.utcoffset() is None:
             raise AdminInputError("since must include a time zone")
+        if target_type == "user" and target_id is not None:
+            # User ids are stored as canonical lowercase UUIDs; compare them exactly.
+            try:
+                target_id = str(UUID(target_id))
+            except ValueError:
+                raise AdminInputError("target_id must be a user UUID") from None
         scope = ("audit", target_type, target_id, since.isoformat() if since else None)
         rows = await self._audit.list(
             limit=_checked(limit) + 1,

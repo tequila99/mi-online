@@ -13,6 +13,7 @@ from mockint.ports.notifications import BotBlocked, BotUnavailable, NotTelegramA
 from mockint.ports.personal_tokens import PersonalTokenRecord, TokenLimitReached
 
 router = APIRouter(prefix="/tokens", tags=["tokens"])
+ADMIN_TOKEN_TTL_DAYS = 30
 
 
 class TokenCreate(BaseModel):
@@ -118,7 +119,8 @@ async def issue_token(
         record, raw = await tokens.issue(
             principal.user_id,
             body.name,
-            body.ttl_days,
+            # A token that can block users and change tiers must not live for a year.
+            min(body.ttl_days, ADMIN_TOKEN_TTL_DAYS) if admin else body.ttl_days,
             scopes=("read", "admin") if admin else ("read",),
         )
     except TokenLimitReached as exc:

@@ -20,7 +20,6 @@ class AdminAuditEntry(BaseModel):
 
 
 class AdminAuditRepository(Protocol):
-    async def add(self, entry: AdminAuditEntry) -> None: ...
     async def list(
         self,
         *,

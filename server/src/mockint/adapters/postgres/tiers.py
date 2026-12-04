@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from mockint.adapters.postgres import tables as t
+from mockint.adapters.postgres.audit_rows import audit_row
 from mockint.adapters.postgres.repositories import Factory, tier_limit
 from mockint.domain.admin import (
     AdminMutationError,
@@ -72,7 +73,7 @@ class PostgresTiers:
                     select(t.TierRow)
                     .where(t.TierRow.id.in_([expected.before.id, expected.after.id]))
                     .order_by(t.TierRow.id)
-                    .with_for_update(key_share=True)
+                    .with_for_update(read=True)
                 )
             }
             if (
@@ -84,17 +85,13 @@ class PostgresTiers:
                 raise AdminMutationError("State changed; request a new preview")
             user.tier_id = expected.after.id
             db.add(
-                t.AdminAuditRow(
-                    **(
-                        audit.model_dump()
-                        | {
-                            "at": self._clock(),
-                            "target_type": "user",
-                            "target_id": str(user.id),
-                            "before": expected.before.model_dump(mode="json"),
-                            "after": expected.after.model_dump(mode="json"),
-                        }
-                    )
+                audit_row(
+                    audit,
+                    at=self._clock(),
+                    target_type="user",
+                    target_id=str(user.id),
+                    before=expected.before.model_dump(mode="json"),
+                    after=expected.after.model_dump(mode="json"),
                 )
             )
         return expected
@@ -122,17 +119,13 @@ class PostgresTiers:
             row.daily_minutes = after.tier.daily_minutes
             row.max_session_minutes = after.tier.max_session_minutes
             db.add(
-                t.AdminAuditRow(
-                    **(
-                        audit.model_dump()
-                        | {
-                            "at": self._clock(),
-                            "target_type": "tier",
-                            "target_id": row.code,
-                            "before": before.model_dump(mode="json"),
-                            "after": after.model_dump(mode="json"),
-                        }
-                    )
+                audit_row(
+                    audit,
+                    at=self._clock(),
+                    target_type="tier",
+                    target_id=row.code,
+                    before=before.model_dump(mode="json"),
+                    after=after.model_dump(mode="json"),
                 )
             )
         return TierUpdate(before=before, after=after, affected_users_at_apply=count)
