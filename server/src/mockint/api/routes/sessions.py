@@ -16,8 +16,9 @@ from mockint.api.schemas import (
     QuotaError,
     SessionCreated,
     SessionSummary,
+    UserBlockedResponse,
 )
-from mockint.application.diagnostics import SessionDiagnostics, build_diagnostics
+from mockint.application.diagnostics import SessionDiagnostics, load_diagnostics
 from mockint.application.interview_assistant import (
     HintDisabledError,
     HintNotReadyError,
@@ -29,7 +30,8 @@ from mockint.application.sessions import (
     SessionClosedError,
     SessionNotFoundError,
 )
-from mockint.domain.events import SessionEvent, StoredEvent, UnknownEvent
+from mockint.domain.blocks import UserBlockedError
+from mockint.domain.events import SessionEvent, UnknownEvent
 from mockint.domain.quota import QuotaExceeded
 from mockint.domain.records import InterviewHistoryRecord, SessionRecord
 from mockint.domain.session import DURATION_STEP_MIN, SessionConfig
@@ -60,6 +62,11 @@ def _quota_error(exc: QuotaExceeded, user_id: UUID) -> JSONResponse:
     )
 
 
+def _blocked_error(exc: UserBlockedError) -> JSONResponse:
+    body = UserBlockedResponse(reason=exc.public_reason, until=exc.expires_at)
+    return JSONResponse(body.model_dump(mode="json"), status_code=status.HTTP_403_FORBIDDEN)
+
+
 def _summary(rec: SessionRecord) -> SessionSummary:
     return SessionSummary(
         session_id=rec.id,
@@ -78,13 +85,20 @@ def _summary(rec: SessionRecord) -> SessionSummary:
     operation_id="createSession",
     status_code=status.HTTP_201_CREATED,
     response_model=SessionCreated,
-    responses={**_NOT_FOUND, 409: {"model": QuotaError}, 429: {"model": QuotaError}},
+    responses={
+        **_NOT_FOUND,
+        403: {"model": UserBlockedResponse},
+        409: {"model": QuotaError},
+        429: {"model": QuotaError},
+    },
 )
 async def create_session(
     body: CreateSessionRequest, services: ServicesDep, user_id: UserDep, limit: LimitDep
 ) -> SessionCreated | JSONResponse:
     try:
         rec = await services.session_service.create(user_id, body.config, body.cv_id, limit=limit)
+    except UserBlockedError as exc:
+        return _blocked_error(exc)
     except QuotaExceeded as exc:
         return _quota_error(exc, user_id)
     except CVNotFoundError as exc:
@@ -188,13 +202,20 @@ async def request_hint(session_id: UUID, services: ServicesDep, user_id: UserDep
     "/{session_id}/token",
     operation_id="createSessionToken",
     response_model=LiveKitToken,
-    responses={**_NOT_FOUND, 409: {"model": ApiError | QuotaError}, 429: {"model": QuotaError}},
+    responses={
+        **_NOT_FOUND,
+        403: {"model": UserBlockedResponse},
+        409: {"model": ApiError | QuotaError},
+        429: {"model": QuotaError},
+    },
 )
 async def create_session_token(
     session_id: UUID, services: ServicesDep, user_id: UserDep, limit: LimitDep
 ) -> LiveKitToken | JSONResponse:
     try:
         url, room, token = await services.session_service.token(user_id, session_id, limit=limit)
+    except UserBlockedError as exc:
+        return _blocked_error(exc)
     except QuotaExceeded as exc:
         return _quota_error(exc, user_id)
     except SessionNotFoundError as exc:
@@ -232,16 +253,8 @@ async def get_session_diagnostics(
     session = await services.sessions.get_any(session_id)
     if session is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found")
-    try:
-        events: list[StoredEvent] | None = await services.events.read(session_id)
-    except (OSError, ValueError):
-        events = None
-    report = await services.reports.get(session.user_id, session_id)
-    document = build_diagnostics(
-        session,
-        events,
-        report.status if report else None,
-        include_transcript=include_transcript,
+    document = await load_diagnostics(
+        session, services.events, services.reports, include_transcript=include_transcript
     )
     suffix = "-transcript" if include_transcript else ""
     return JSONResponse(

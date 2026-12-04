@@ -1871,6 +1871,19 @@ export interface components {
             /** Topic */
             topic: string;
         };
+        /** UserBlockedResponse */
+        UserBlockedResponse: {
+            /**
+             * Code
+             * @default user_blocked
+             * @constant
+             */
+            code: "user_blocked";
+            /** Reason */
+            reason: string | null;
+            /** Until */
+            until: string | null;
+        };
         /** UserRequestEvent */
         UserRequestEvent: {
             /**
@@ -3259,6 +3272,15 @@ export interface operations {
                     "application/json": components["schemas"]["SessionCreated"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserBlockedResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -3611,6 +3633,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LiveKitToken"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserBlockedResponse"];
                 };
             };
             /** @description Not Found */
