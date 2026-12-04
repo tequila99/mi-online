@@ -36,6 +36,13 @@ _NAMES = {
     "admin_get_diagnostics",
     "admin_list_tiers",
     "admin_list_audit",
+    "admin_preview_block_user",
+    "admin_block_user",
+    "admin_unblock_user",
+    "admin_preview_set_user_tier",
+    "admin_set_user_tier",
+    "admin_preview_update_tier",
+    "admin_update_tier",
 }
 _ARGUMENTS = {
     "interview_id",
@@ -54,6 +61,16 @@ _ARGUMENTS = {
     "include_text",
     "target_type",
     "target_id",
+    "tier_code",
+    "code",
+    "duration_days",
+    "until",
+    "confirmation",
+    "daily_minutes",
+    "max_session_minutes",
+    "internal_note",
+    "public_reason",
+    "note",
 }
 # Enough for any regular JSON-RPC reply; a larger one is logged as "unknown", never "ok".
 _MAX_AUDITED_RESPONSE = 1 << 20

@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from mockint.domain.blocks import UserBlock
+from mockint.domain.blocks import BlockSnapshot, UserBlock
 from mockint.ports.admin_audit import AdminAuditEntry
 from mockint.ports.repositories import Keyset
 
@@ -15,7 +15,9 @@ class BlockRepository(Protocol):
     """
 
     async def active(self, user_id: UUID, now: datetime) -> UserBlock | None: ...
-    async def block(self, block: UserBlock, audit: AdminAuditEntry) -> UserBlock: ...
+    async def block(
+        self, block: UserBlock, audit: AdminAuditEntry, *, expected: BlockSnapshot | None = None
+    ) -> UserBlock: ...
     async def unblock(
         self, user_id: UUID, actor_id: UUID, note: str | None, audit: AdminAuditEntry
     ) -> UserBlock | None: ...

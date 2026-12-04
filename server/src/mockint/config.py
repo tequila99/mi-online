@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     admin_cache_ttl_s: float = Field(default=60, gt=0)
     admin_cache_max_keys: int = Field(default=10000, gt=0)
     admin_emails: str = ""
+    admin_confirm_ttl_s: float = Field(default=300, gt=0)
+    admin_confirm_max_keys: int = Field(default=10000, gt=0)
 
     mcp_enabled: bool = True
     mcp_token_max_active: int = Field(default=10, gt=0)

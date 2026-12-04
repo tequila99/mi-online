@@ -29,3 +29,7 @@ class UserBlockedError(Exception):
 
 class AlreadyBlockedError(ValueError):
     pass
+
+
+class BlockSnapshot(BaseModel):
+    latest_block_id: UUID | None

@@ -35,7 +35,7 @@ from mockint.domain.events import (
 )
 from mockint.domain.records import CVRecord, ReportStatus, SessionStatus
 from mockint.domain.session import SessionConfigSnapshot
-from mockint.mcp import dto_admin
+from mockint.mcp import dto_admin, dto_mutations
 from mockint.mcp.context import RequestState, principal_context, request_context
 from mockint.mcp.server import build_mcp
 from mockint.mcp.tools.read import Reader
@@ -54,6 +54,16 @@ ADMIN_TOOLS = {
     "admin_list_tiers",
     "admin_list_audit",
 }
+MUTATION_TOOLS = {
+    "admin_preview_block_user",
+    "admin_block_user",
+    "admin_unblock_user",
+    "admin_preview_set_user_tier",
+    "admin_preview_update_tier",
+    "admin_update_tier",
+    "admin_set_user_tier",
+}
+WRITE_TOOLS = {"admin_block_user", "admin_unblock_user", "admin_set_user_tier", "admin_update_tier"}
 WRAPPED = re.compile(r'<untrusted_user_content id="([^"]+)">([^<]*)</untrusted_user_content>')
 # Every attack string carries the marker; it must never appear outside a wrapper.
 MARK = "PWN"
@@ -79,9 +89,14 @@ def decode(value: str) -> str:
     return match.group(2).replace("&lt;", "<").replace("&amp;", "&")
 
 
-def test_every_free_string_in_admin_dtos_is_marked() -> None:
+@pytest.mark.parametrize("module", [dto_admin, dto_mutations])
+def test_every_free_string_in_admin_dtos_is_marked(module: types.ModuleType) -> None:
     marks = {wrap_untrusted, code_or_untrusted}
-    allowed = {"next_cursor", "blocks_next_cursor"}  # opaque, produced by the server
+    allowed = {
+        "next_cursor",
+        "blocks_next_cursor",
+        "confirmation",
+    }  # opaque, produced by the server
     unmarked: list[str] = []
 
     def walk(annotation: Any, metadata: list[Any], path: str, seen: set[type]) -> None:
@@ -109,11 +124,11 @@ def test_every_free_string_in_admin_dtos_is_marked() -> None:
         elif annotation is typing.Any or (origin is dict):
             unmarked.append(path)  # free-form JSON must be wrapped whole
 
-    for model in vars(dto_admin).values():
+    for model in vars(module).values():
         if (
             isinstance(model, type)
             and issubclass(model, BaseModel)
-            and model.__module__ == dto_admin.__name__
+            and model.__module__ == module.__name__
         ):
             walk(model, [], model.__name__, set())
     assert unmarked == []
@@ -132,6 +147,9 @@ async def world(engine: AsyncEngine, migrated_url: str, tmp_path: Path) -> dict[
         )
     )
     services = app.state.services
+    services.blocks.notifier = (
+        None  # Delivery is covered separately; never send live test messages.
+    )
     admin, target, other = uuid4(), uuid4(), uuid4()
     for user in (admin, target, other):
         await services.users.ensure(user)
@@ -294,10 +312,10 @@ async def _visibility_and_instructions(world: dict[str, Any], client: Client) ->
     assert "instructions" not in (await client.rpc(user, "initialize", init))
     admin_tools = {t["name"]: t for t in (await client.rpc(admin, "tools/list"))["tools"]}
     user_tools = {t["name"] for t in (await client.rpc(user, "tools/list"))["tools"]}
-    assert set(admin_tools) == user_tools | ADMIN_TOOLS
+    assert set(admin_tools) == user_tools | ADMIN_TOOLS | MUTATION_TOOLS
     assert len(user_tools) == 6
-    for name in ADMIN_TOOLS:
-        assert admin_tools[name]["annotations"]["readOnlyHint"] is True
+    for name in ADMIN_TOOLS | MUTATION_TOOLS:
+        assert admin_tools[name]["annotations"]["readOnlyHint"] is (name not in WRITE_TOOLS)
         assert UNTRUSTED_RULE in admin_tools[name]["description"]
     offsets = json.dumps(admin_tools["admin_get_report"]["outputSchema"])
     assert "decoded content of AnswerReview.text" in offsets

@@ -6,7 +6,8 @@ from sqlalchemy import ColumnElement, and_, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mockint.adapters.postgres.tables import AdminAuditRow, UserBlockRow, UserRow
-from mockint.domain.blocks import AlreadyBlockedError, UserBlock, UserBlockedError
+from mockint.domain.admin import AdminMutationError
+from mockint.domain.blocks import AlreadyBlockedError, BlockSnapshot, UserBlock, UserBlockedError
 from mockint.domain.common import utc_now
 from mockint.ports.admin_audit import AdminAuditEntry
 from mockint.ports.repositories import Keyset
@@ -67,16 +68,27 @@ class PostgresBlocks:
             row = await active_row(db, user_id, now)
             return UserBlock.model_validate(row, from_attributes=True) if row else None
 
-    async def block(self, block: UserBlock, audit: AdminAuditEntry) -> UserBlock:
+    async def block(
+        self, block: UserBlock, audit: AdminAuditEntry, *, expected: BlockSnapshot | None = None
+    ) -> UserBlock:
         async with self._factory.begin() as db:
             user = await db.scalar(
                 select(UserRow).where(UserRow.id == block.user_id).with_for_update()
             )
             if user is None:
-                raise KeyError(block.user_id)
+                raise AdminMutationError("User not found")
             now = self._clock()
+            if expected is not None:
+                latest = await db.scalar(
+                    select(UserBlockRow.id)
+                    .where(UserBlockRow.user_id == block.user_id)
+                    .order_by(UserBlockRow.created_at.desc(), UserBlockRow.id.desc())
+                    .limit(1)
+                )
+                if latest != expected.latest_block_id:
+                    raise AdminMutationError("State changed; request a new preview")
             if block.expires_at is not None and block.expires_at <= now:
-                raise ValueError("Block expiry must be in the future")
+                raise AdminMutationError("Block expiry must be in the future")
             if await active_row(db, block.user_id, now):
                 raise AlreadyBlockedError("User already blocked")
             block = block.model_copy(update={"created_at": now})

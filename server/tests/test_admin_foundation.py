@@ -84,7 +84,7 @@ async def test_admin_cache_fresh_expiry_and_failure() -> None:
 
 async def test_block_notification_only_after_success_and_best_effort() -> None:
     repository = AsyncMock(spec=BlockRepository)
-    repository.block.side_effect = lambda block, audit: block
+    repository.block.side_effect = lambda block, audit, *, expected=None: block
     notifier = AsyncMock(spec=UserNotifier)
     notifier.account_blocked.side_effect = RuntimeError("delivery failed")
     service = BlockService(repository, notifier)

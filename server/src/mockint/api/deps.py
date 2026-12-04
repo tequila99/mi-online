@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request, status
 
+from mockint.application.admin_mutations import AdminMutations
 from mockint.application.admin_service import AdminService
 from mockint.application.blocks import BlockService
 from mockint.application.cv import CVService
@@ -51,6 +52,7 @@ class Services:
     # Identity for the legacy owner key and explicit local open mode.
     user_id: UUID
     blocks: BlockService | None = None
+    admin_mutations: AdminMutations | None = None
     admin_access: AdminAccess | None = None
     admin: AdminService | None = None
     notifier: UserNotifier | None = None

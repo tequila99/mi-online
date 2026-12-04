@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from mockint.domain.blocks import UserBlock, UserBlockedError
+from mockint.domain.blocks import BlockSnapshot, UserBlock, UserBlockedError
 from mockint.domain.common import utc_now
 from mockint.ports.admin_audit import AdminAuditEntry
 from mockint.ports.blocks import BlockRepository
@@ -35,6 +35,7 @@ class BlockService:
         expires_at: datetime | None,
         internal_note: str,
         public_reason: str | None = None,
+        expected: BlockSnapshot | None = None,
     ) -> UserBlock:
         now = self.clock()
         block = UserBlock(
@@ -47,7 +48,7 @@ class BlockService:
             public_reason=public_reason,
         )
         audit = self._audit(actor_id, token_prefix, "block_user", user_id)
-        block = await self.repository.block(block, audit)
+        block = await self.repository.block(block, audit, expected=expected)
         # The repository returns only after commit; rolled-back operations never notify.
         if self.notifier is not None:
             task = asyncio.create_task(self._notify(self.notifier, block))

@@ -62,6 +62,11 @@ def _quota_error(exc: QuotaExceeded, user_id: UUID) -> JSONResponse:
     )
 
 
+def _blocked_error(exc: UserBlockedError) -> JSONResponse:
+    body = UserBlockedResponse(reason=exc.public_reason, until=exc.expires_at)
+    return JSONResponse(body.model_dump(mode="json"), status_code=status.HTTP_403_FORBIDDEN)
+
+
 def _summary(rec: SessionRecord) -> SessionSummary:
     return SessionSummary(
         session_id=rec.id,
@@ -93,12 +98,7 @@ async def create_session(
     try:
         rec = await services.session_service.create(user_id, body.config, body.cv_id, limit=limit)
     except UserBlockedError as exc:
-        return JSONResponse(
-            UserBlockedResponse(reason=exc.public_reason, until=exc.expires_at).model_dump(
-                mode="json"
-            ),
-            status_code=403,
-        )
+        return _blocked_error(exc)
     except QuotaExceeded as exc:
         return _quota_error(exc, user_id)
     except CVNotFoundError as exc:
@@ -215,12 +215,7 @@ async def create_session_token(
     try:
         url, room, token = await services.session_service.token(user_id, session_id, limit=limit)
     except UserBlockedError as exc:
-        return JSONResponse(
-            UserBlockedResponse(reason=exc.public_reason, until=exc.expires_at).model_dump(
-                mode="json"
-            ),
-            status_code=403,
-        )
+        return _blocked_error(exc)
     except QuotaExceeded as exc:
         return _quota_error(exc, user_id)
     except SessionNotFoundError as exc:

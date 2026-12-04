@@ -37,8 +37,10 @@ from mockint.adapters.telegram_bot import TelegramBot
 from mockint.api.app import build_app
 from mockint.api.deps import Services
 from mockint.application.admin_access import CachedAdminAccess
+from mockint.application.admin_mutations import AdminMutations
 from mockint.application.admin_service import AdminService
 from mockint.application.blocks import BlockService
+from mockint.application.confirmations import ConfirmationService
 from mockint.application.cv import CVService
 from mockint.application.interview_assistant import InterviewAssistant
 from mockint.application.personal_tokens import PersonalTokenService
@@ -109,7 +111,19 @@ def build_services(settings: Settings) -> Services:
             hint_model=settings.hint_model,
         ),
     )
+    tiers = PostgresTiers(db)
     return Services(
+        admin_mutations=AdminMutations(
+            ConfirmationService(
+                InMemoryTtlCache(settings.admin_confirm_max_keys), settings.admin_confirm_ttl_s
+            ),
+            blocks,
+            block_repository,
+            users,
+            tiers,
+        )
+        if settings.admin_email_set
+        else None,
         blocks=blocks,
         admin_access=admin_access,
         admin=AdminService(
@@ -120,7 +134,7 @@ def build_services(settings: Settings) -> Services:
             events=events,
             blocks=block_repository,
             audit=PostgresAdminAudit(db),
-            tiers=PostgresTiers(db),
+            tiers=tiers,
         )
         if settings.admin_email_set
         else None,
@@ -206,7 +220,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # administrative tools, and an unknown name looks the same in both.
     servers = {"user": build_mcp(reader)}
     if services.admin is not None:
-        servers["admin"] = build_mcp(reader, services.admin)
+        servers["admin"] = build_mcp(reader, services.admin, services.admin_mutations)
     # SDK diagnostics can contain untrusted request fields: keep warnings and
     # tracebacks (JSON-RPC tool errors arrive with HTTP 200), redact the message.
     # McpGate emits sanitized audit events.

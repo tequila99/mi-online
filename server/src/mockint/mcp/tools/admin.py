@@ -2,15 +2,19 @@
 
 import functools
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import AwareDatetime, Field
 
 from mockint.application.admin_service import AdminInputError, AdminNotFoundError, AdminService
+from mockint.application.confirmations import ConfirmationError
 from mockint.application.cursors import InvalidCursorError
+from mockint.domain.admin import AdminMutationError
+from mockint.domain.blocks import AlreadyBlockedError
 from mockint.domain.records import SessionRecord
 from mockint.mcp.context import note_target, require_admin
 from mockint.mcp.dto_admin import (
@@ -31,13 +35,24 @@ from mockint.mcp.dto_admin import (
 from mockint.mcp.tools.read import READONLY, FromSeq, PageLimit, Query, Reader, TurnLimit
 from mockint.mcp.untrusted import UNTRUSTED_RULE
 
-_SAFE_ERRORS = (AdminNotFoundError, AdminInputError, InvalidCursorError)
+_SAFE_ERRORS = (
+    AdminNotFoundError,
+    AdminInputError,
+    InvalidCursorError,
+    ConfirmationError,
+    AdminMutationError,
+    AlreadyBlockedError,
+)
 
 
-def register_admin(server: MCPServer[None], reader: Reader, admin: AdminService) -> None:
+class AdminToolDecorator(Protocol):
+    def __call__[**P, R](self, fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]: ...
+
+
+def admin_tool(
+    server: MCPServer[None], annotations: ToolAnnotations = READONLY
+) -> AdminToolDecorator:
     def tool[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
-        """Register with the untrusted-text rule; check rights again inside the handler."""
-
         @functools.wraps(fn)
         async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
             require_admin()
@@ -46,8 +61,14 @@ def register_admin(server: MCPServer[None], reader: Reader, admin: AdminService)
             except _SAFE_ERRORS as exc:
                 raise ToolError(str(exc)) from None
 
-        server.tool(description=f"{fn.__doc__} {UNTRUSTED_RULE}", annotations=READONLY)(guarded)
+        server.tool(description=f"{fn.__doc__} {UNTRUSTED_RULE}", annotations=annotations)(guarded)
         return guarded
+
+    return tool
+
+
+def register_admin(server: MCPServer[None], reader: Reader, admin: AdminService) -> None:
+    tool = admin_tool(server)
 
     async def owned_interview(interview_id: UUID) -> SessionRecord:
         session = await admin.interview(interview_id)
