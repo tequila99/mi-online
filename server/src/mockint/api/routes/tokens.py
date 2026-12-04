@@ -13,6 +13,7 @@ from mockint.ports.notifications import BotBlocked, BotUnavailable, NotTelegramA
 from mockint.ports.personal_tokens import PersonalTokenRecord, TokenLimitReached
 
 router = APIRouter(prefix="/tokens", tags=["tokens"])
+ADMIN_TOKEN_TTL_DAYS = 30
 
 
 class TokenCreate(BaseModel):
@@ -110,7 +111,18 @@ async def issue_token(
 ) -> TokenIssued:
     enforce(request, "pat_issue", str(principal.user_id))
     try:
-        record, raw = await tokens.issue(principal.user_id, body.name, body.ttl_days)
+        admin = (
+            principal.kind == "account"
+            and services.admin_access is not None
+            and await services.admin_access.is_admin(principal.user_id, fresh=True)
+        )
+        record, raw = await tokens.issue(
+            principal.user_id,
+            body.name,
+            # A token that can block users and change tiers must not live for a year.
+            min(body.ttl_days, ADMIN_TOKEN_TTL_DAYS) if admin else body.ttl_days,
+            scopes=("read", "admin") if admin else ("read",),
+        )
     except TokenLimitReached as exc:
         raise HTTPException(409, "token_limit") from exc
     response.headers["Cache-Control"] = "no-store"

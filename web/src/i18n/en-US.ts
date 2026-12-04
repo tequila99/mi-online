@@ -1,4 +1,5 @@
 export default {
+  blocked: { message: 'You cannot create or start new interviews.', indefinite: 'Indefinitely.', until: 'Until {date}.' },
   handoff: {
     open: 'Open in browser',
     retry: 'Retry creating link',

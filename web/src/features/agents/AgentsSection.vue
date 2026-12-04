@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { mdiContentCopy } from '@mdi/js'
 import { useQuasar } from 'quasar'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -161,8 +162,11 @@ onMounted(load)
       <q-card-section>
         <div class="text-h6">{{ t('agents.created') }}</div>
         <p>{{ t('agents.secret') }}</p>
-        <q-input :model-value="issued.token" readonly outlined :label="t('agents.token')" />
-        <q-btn flat :label="t('agents.copy')" @click="copy(issued.token)" />
+        <q-input :model-value="issued.token" readonly outlined :label="t('agents.token')">
+          <template #append>
+            <q-btn flat round :icon="mdiContentCopy" :aria-label="t('agents.copy')" @click="copy(issued.token)" />
+          </template>
+        </q-input>
         <p v-if="issued.telegram" role="status">
           {{ t(issued.telegram.sent ? 'agents.sent' : 'agents.' + (issued.telegram.error ?? 'bot_unavailable')) }}
         </p>
@@ -171,8 +175,10 @@ onMounted(load)
         <q-tabs v-model="selectedClient" align="left" dense>
           <q-tab v-for="client in Object.keys(configs)" :key="client" :name="client" :label="client" />
         </q-tabs>
-        <pre class="agent-snippet">{{ activeSnippet }}</pre>
-        <q-btn flat :label="t('agents.copyConfig')" @click="copy(activeSnippet)" />
+        <div class="agent-snippet-block">
+          <pre class="agent-snippet">{{ activeSnippet }}</pre>
+          <q-btn flat round :icon="mdiContentCopy" :aria-label="t('agents.copyConfig')" @click="copy(activeSnippet)" />
+        </div>
         <p v-if="copied" role="status">{{ t('agents.copied') }}</p>
         <p v-if="warning" role="status">{{ warning }}</p>
       </q-card-section>
@@ -185,5 +191,12 @@ onMounted(load)
 
 <style scoped>
 .agent-dialog { width: min(100%, 560px); }
-.agent-snippet { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-snippet-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  margin-top: 12px;
+}
+.agent-snippet { margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

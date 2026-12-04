@@ -28,6 +28,7 @@ from mockint.domain.events import (
     UserTurnEvent,
 )
 from mockint.domain.records import ReportStatus, SessionRecord
+from mockint.ports import ReportRepository, SessionEventLog
 
 DIAGNOSTICS_VERSION = 1
 
@@ -205,4 +206,22 @@ def build_diagnostics(
         else None,
         events=[_event(e) for e in ordered],
         transcript=transcript,
+    )
+
+
+async def load_diagnostics(
+    session: SessionRecord,
+    events: SessionEventLog,
+    reports: ReportRepository,
+    *,
+    include_transcript: bool,
+) -> SessionDiagnostics:
+    """Read the log and report status of any user's session; an unreadable log is reported."""
+    try:
+        stored: list[StoredEvent] | None = await events.read(session.id)
+    except (OSError, ValueError):
+        stored = None
+    report = await reports.get(session.user_id, session.id)
+    return build_diagnostics(
+        session, stored, report.status if report else None, include_transcript=include_transcript
     )

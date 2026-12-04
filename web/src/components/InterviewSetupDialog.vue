@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { blockedMessage, isBlockedError } from '@/features/interviews/blocked'
 import { mdiClose, mdiFileDocumentOutline, mdiPlay } from '@mdi/js'
 import { LocalStorage } from 'quasar'
 import { computed, inject, onMounted, ref, watch } from 'vue'
@@ -162,6 +163,10 @@ async function start(): Promise<void> {
       open.value = false
       await router.push({ name: 'session', params: { id: data.session_id } })
     } else {
+      if (isBlockedError(error)) {
+        notify({ type: 'warning', message: blockedMessage(error) })
+        return
+      }
       if (isQuotaError(error)) {
         notify({ type: 'warning', message: quotaMessage(error) })
         await profile.refresh()

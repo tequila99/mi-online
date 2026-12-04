@@ -9,6 +9,8 @@ from mockint.domain.common import StrictModel
 from mockint.domain.records import SessionRecord, SessionStatus
 from mockint.domain.session import DURATION_GRACE_MIN, DURATION_STEP_MIN
 
+MAX_DAILY_MINUTES = 1440
+
 
 class TierLimit(StrictModel):
     code: str

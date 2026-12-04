@@ -1,6 +1,7 @@
 import type { MessageSchema } from './index'
 
 export default {
+  blocked: { message: 'Вы не можете создавать и запускать новые интервью.', indefinite: 'Бессрочно.', until: 'До {date}.' },
   handoff: {
     open: 'Открыть в браузере',
     retry: 'Повторить выпуск ссылки',

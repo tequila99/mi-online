@@ -10,10 +10,14 @@ from mockint import __version__
 from mockint.adapters.groq_tts import GroqWordingSynthesizer
 from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
 from mockint.adapters.local_blob_store import LocalBlobStore
+from mockint.adapters.memory_cache import InMemoryTtlCache
 from mockint.adapters.notifier import AccountNotifier
 from mockint.adapters.notisend import NotiSendMailer
 from mockint.adapters.null_pronunciation import NullPronunciationScorer
+from mockint.adapters.postgres.admin import PostgresAdminDirectory
+from mockint.adapters.postgres.admin_audit import PostgresAdminAudit
 from mockint.adapters.postgres.auth import PostgresAuth
+from mockint.adapters.postgres.blocks import PostgresBlocks
 from mockint.adapters.postgres.db import create_engine, create_session_factory
 from mockint.adapters.postgres.job_queue import PostgresJobQueue
 from mockint.adapters.postgres.login_ticket import PostgresLoginTickets
@@ -27,10 +31,16 @@ from mockint.adapters.postgres.repositories import (
     PostgresUserRepository,
 )
 from mockint.adapters.postgres.telegram_auth import PostgresTelegramAuth
+from mockint.adapters.postgres.tiers import PostgresTiers
 from mockint.adapters.pypdf_text import PypdfTextExtractor
 from mockint.adapters.telegram_bot import TelegramBot
 from mockint.api.app import build_app
 from mockint.api.deps import Services
+from mockint.application.admin_access import CachedAdminAccess
+from mockint.application.admin_mutations import AdminMutations
+from mockint.application.admin_service import AdminService
+from mockint.application.blocks import BlockService
+from mockint.application.confirmations import ConfirmationService
 from mockint.application.cv import CVService
 from mockint.application.interview_assistant import InterviewAssistant
 from mockint.application.personal_tokens import PersonalTokenService
@@ -42,6 +52,7 @@ from mockint.config import Settings
 from mockint.domain.session import InterviewerVoice
 from mockint.mcp.gate import McpGate
 from mockint.mcp.server import build_mcp
+from mockint.mcp.tools.read import Reader
 
 
 def build_services(settings: Settings) -> Services:
@@ -73,14 +84,67 @@ def build_services(settings: Settings) -> Services:
         if jwt_secret
         else None
     )
+    notifier = AccountNotifier(
+        db,
+        NotiSendMailer(settings.notisend_api_key.get_secret_value(), settings.from_email),
+        TelegramBot(settings.bot_token_list),
+        settings.app_url.rstrip("/") + "/#/settings",
+    )
+    block_repository = PostgresBlocks(db)
+    blocks = BlockService(block_repository, notifier)
+    admin_access = CachedAdminAccess(
+        PostgresAdminDirectory(db, settings.admin_email_set),
+        InMemoryTtlCache(settings.admin_cache_max_keys),
+        settings.admin_cache_ttl_s,
+    )
+    users = PostgresUserRepository(db)
+    reports = PostgresReportRepository(db)
+    session_service = SessionService(
+        sessions=sessions,
+        blocks=blocks,
+        cvs=cvs,
+        events=events,
+        tokens=tokens,
+        assistant=InterviewAssistant(
+            build_chat_llm(settings) if settings.groq_api_key.get_secret_value() else None,
+            settings.scenario_model,
+            hint_model=settings.hint_model,
+        ),
+    )
+    tiers = PostgresTiers(db)
     return Services(
+        admin_mutations=AdminMutations(
+            ConfirmationService(
+                InMemoryTtlCache(settings.admin_confirm_max_keys), settings.admin_confirm_ttl_s
+            ),
+            blocks,
+            block_repository,
+            users,
+            tiers,
+        )
+        if settings.admin_email_set
+        else None,
+        blocks=blocks,
+        admin_access=admin_access,
+        admin=AdminService(
+            users=users,
+            sessions=session_service,
+            sessions_repo=sessions,
+            reports=reports,
+            events=events,
+            blocks=block_repository,
+            audit=PostgresAdminAudit(db),
+            tiers=tiers,
+        )
+        if settings.admin_email_set
+        else None,
         blob_store=blobs,
         pronunciation=NullPronunciationScorer(),
-        users=PostgresUserRepository(db),
+        users=users,
         cvs=cvs,
         sessions=sessions,
         turns=PostgresTurnRepository(db),
-        reports=PostgresReportRepository(db),
+        reports=reports,
         levels=PostgresLevelHistoryRepository(db),
         events=events,
         jobs=PostgresJobQueue(db),
@@ -92,24 +156,9 @@ def build_services(settings: Settings) -> Services:
             model=settings.cv_parser_model,
             max_bytes=settings.cv_max_bytes,
         ),
-        session_service=SessionService(
-            sessions=sessions,
-            cvs=cvs,
-            events=events,
-            tokens=tokens,
-            assistant=InterviewAssistant(
-                build_chat_llm(settings) if settings.groq_api_key.get_secret_value() else None,
-                settings.scenario_model,
-                hint_model=settings.hint_model,
-            ),
-        ),
+        session_service=session_service,
         user_id=settings.default_user_id,
-        notifier=AccountNotifier(
-            db,
-            NotiSendMailer(settings.notisend_api_key.get_secret_value(), settings.from_email),
-            TelegramBot(settings.bot_token_list),
-            settings.app_url.rstrip("/") + "/#/settings",
-        ),
+        notifier=notifier,
         tokens=PersonalTokenService(
             PostgresPersonalTokens(db, settings.allowed_emails, settings.allowed_username_set),
             settings.mcp_token_max_active,
@@ -159,7 +208,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     services = build_services(settings)
     if not services.mcp_enabled or services.tokens is None:
         return build_app(services, version=__version__)
-    server = build_mcp(
+    reader = Reader(
         services.session_service,
         services.sessions,
         services.reports,
@@ -167,6 +216,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         services.levels,
         services.users,
     )
+    # Two SDK applications behind one gate (ADR-011): a regular token never sees the
+    # administrative tools, and an unknown name looks the same in both.
+    servers = {"user": build_mcp(reader)}
+    if services.admin is not None:
+        servers["admin"] = build_mcp(reader, services.admin, services.admin_mutations)
     # SDK diagnostics can contain untrusted request fields: keep warnings and
     # tracebacks (JSON-RPC tool errors arrive with HTTP 200), redact the message.
     # McpGate emits sanitized audit events.
@@ -179,29 +233,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         logging.getLogger(logger_name).addFilter(sdk_filter)
     public_url = urlsplit(settings.app_url)
-    sdk_app = server.streamable_http_app(
-        stateless_http=True,
-        json_response=True,
-        max_request_body_size=settings.mcp_max_body_bytes,
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=[public_url.netloc],
-            allowed_origins=[f"{public_url.scheme}://{public_url.netloc}"],
-        ),
+    security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[public_url.netloc],
+        allowed_origins=[f"{public_url.scheme}://{public_url.netloc}"],
     )
+    apps = {
+        role: server.streamable_http_app(
+            stateless_http=True,
+            json_response=True,
+            max_request_body_size=settings.mcp_max_body_bytes,
+            transport_security=security,
+        )
+        for role, server in servers.items()
+    }
     gate = McpGate(
-        sdk_app,
+        apps["user"],
         services.tokens,
         ip_limit=settings.rate_limit_mcp_ip,
         failure_limit=settings.rate_limit_mcp_auth_fail_ip,
         token_limit=settings.rate_limit_mcp_token,
         max_body=settings.mcp_max_body_bytes,
+        admin_access=services.admin_access,
+        admin_app=apps.get("admin"),
     )
     return build_app(
         services,
         version=__version__,
         extra_routes=(Route("/mcp", gate),),
-        lifespan_hooks=(server.session_manager.run,),
+        lifespan_hooks=tuple(server.session_manager.run for server in servers.values()),
     )
 
 

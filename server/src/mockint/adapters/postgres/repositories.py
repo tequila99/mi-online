@@ -4,7 +4,7 @@ Every query filters by ``user_id`` (plan D6): isolation is enforced here until R
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     cast,
     delete,
+    exists,
     func,
     or_,
     select,
@@ -28,6 +29,8 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.selectable import Exists
 
 from mockint.adapters.postgres import tables as t
+from mockint.adapters.postgres.blocks import ensure_not_blocked, in_force
+from mockint.domain.admin import TelegramAccount, UserDetails, UserSummary
 from mockint.domain.common import utc_now
 from mockint.domain.quota import TierLimit, UserProfile, check_duration, day_bounds, snapshot
 from mockint.domain.records import (
@@ -44,7 +47,7 @@ from mockint.domain.records import (
 )
 from mockint.domain.session import SessionConfigSnapshot
 from mockint.domain.transcript import Word
-from mockint.ports.repositories import CVNotFoundError
+from mockint.ports.repositories import CVNotFoundError, Keyset
 
 type Factory = async_sessionmaker[AsyncSession]
 
@@ -67,17 +70,79 @@ class PostgresUserRepository:
         async with self._factory() as db:
             user = await db.get_one(t.UserRow, user_id)
             tier = await db.get_one(t.TierRow, user.tier_id)
-            return UserProfile.model_validate(
-                {
-                    "language": user.language,
-                    "tier": {
-                        "code": tier.code,
-                        "name": tier.name,
-                        "daily_minutes": tier.daily_minutes,
-                        "max_session_minutes": tier.max_session_minutes,
-                    },
-                }
+            return UserProfile(language=user.language, tier=tier_limit(tier))
+
+    async def list_users(
+        self, *, query: str, limit: int, after: Keyset | None, now: datetime
+    ) -> list[UserSummary]:
+        user, account, telegram = t.UserRow, t.AuthAccountRow, t.TelegramIdentityRow
+        blocked = exists().where(t.UserBlockRow.user_id == user.id, in_force(now))
+        statement = (
+            select(
+                user.id,
+                user.created_at,
+                t.TierRow.code,
+                blocked,
+                account.email.is_not(None),
+                telegram.telegram_id.is_not(None),
             )
+            .join(t.TierRow, t.TierRow.id == user.tier_id)
+            .outerjoin(account, account.user_id == user.id)
+            .outerjoin(telegram, telegram.user_id == user.id)
+            .order_by(user.created_at.desc(), user.id.desc())
+            .limit(limit)
+        )
+        if after is not None:
+            statement = statement.where(tuple_(user.created_at, user.id) < after)
+        if query:
+            statement = statement.where(
+                or_(
+                    *(
+                        column.icontains(query, autoescape=True)
+                        for column in (account.email, telegram.username, telegram.display_name)
+                    )
+                )
+            )
+        kinds = {(True, True): "both", (True, False): "email", (False, True): "telegram"}
+        async with self._factory() as db:
+            return [
+                UserSummary(
+                    user_id=user_id,
+                    created_at=created_at,
+                    tier_code=tier_code,
+                    blocked=is_blocked,
+                    account_kind=kinds.get((has_email, has_telegram), "none"),
+                )
+                for user_id, created_at, tier_code, is_blocked, has_email, has_telegram in (
+                    await db.execute(statement)
+                )
+            ]
+
+    async def details(self, user_id: UUID) -> UserDetails | None:
+        async with self._factory() as db:
+            row = (
+                await db.execute(
+                    select(t.UserRow, t.TierRow, t.AuthAccountRow, t.TelegramIdentityRow)
+                    .join(t.TierRow, t.TierRow.id == t.UserRow.tier_id)
+                    .outerjoin(t.AuthAccountRow, t.AuthAccountRow.user_id == t.UserRow.id)
+                    .outerjoin(t.TelegramIdentityRow, t.TelegramIdentityRow.user_id == t.UserRow.id)
+                    .where(t.UserRow.id == user_id)
+                )
+            ).one_or_none()
+        if row is None:
+            return None
+        user, tier, account, telegram = row
+        return UserDetails(
+            user_id=user.id,
+            created_at=user.created_at,
+            language=user.language,
+            tier=tier_limit(tier),
+            email=account.email if account else None,
+            email_verified=account is not None and account.verification_id is None,
+            telegram=TelegramAccount.model_validate(telegram, from_attributes=True)
+            if telegram
+            else None,
+        )
 
     async def set_language(self, user_id: UUID, language: str) -> None:
         async with self._factory.begin() as db:
@@ -143,13 +208,18 @@ class PostgresCVRepository:
 
 
 class PostgresSessionRepository:
-    def __init__(self, factory: Factory) -> None:
-        self._factory = factory
+    def __init__(self, factory: Factory, clock: Callable[[], datetime] = utc_now) -> None:
+        self._factory, self._clock = factory, clock
 
     async def create(
         self, user_id: UUID, config: SessionConfigSnapshot, cv_id: UUID | None = None
     ) -> SessionRecord:
         async with self._factory.begin() as db:
+            await db.scalar(
+                select(t.UserRow).where(t.UserRow.id == user_id).with_for_update(key_share=True)
+            )
+            now = self._clock()
+            await ensure_not_blocked(db, user_id, now)
             if cv_id is not None and not await _owned(db, t.CVRow, user_id, cv_id, for_update=True):
                 raise CVNotFoundError(str(cv_id))
             row = t.SessionRow(
@@ -158,7 +228,7 @@ class PostgresSessionRepository:
                 cv_id=cv_id,
                 config=config.model_dump(mode="json"),
                 status=SessionStatus.CREATED,
-                created_at=utc_now(),
+                created_at=now,
             )
             db.add(row)
             await db.flush()
@@ -226,7 +296,8 @@ class PostgresSessionRepository:
             # Active: reconnecting to a running interview; closed: the service rejects it.
             if row.status != SessionStatus.CREATED:
                 return _session(row)
-            now = utc_now()
+            now = self._clock()
+            await ensure_not_blocked(db, user_id, now)
             start, end = day_bounds(now)
             # A reservation from an earlier day is checked again, so it cannot be carried over.
             if (row.reserved_at is None or row.reserved_at < start) and limit is not None:
@@ -649,6 +720,15 @@ async def _report_row(
     if for_update:
         stmt = stmt.with_for_update()
     return await db.scalar(stmt)
+
+
+def tier_limit(r: t.TierRow) -> TierLimit:
+    return TierLimit(
+        code=r.code,
+        name=r.name,
+        daily_minutes=r.daily_minutes,
+        max_session_minutes=r.max_session_minutes,
+    )
 
 
 def _cv(r: t.CVRow) -> CVRecord:
