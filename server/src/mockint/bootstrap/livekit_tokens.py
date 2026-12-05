@@ -34,7 +34,11 @@ class LiveKitTokenIssuer:
             .with_identity("candidate")
             .with_name("Candidate")
             .with_ttl(timedelta(seconds=self._ttl_s))
-            .with_grants(api.VideoGrants(room_join=True, room=room, room_create=True))
+            .with_grants(
+                api.VideoGrants(
+                    room_join=True, room=room, room_create=True, can_update_own_metadata=True
+                )
+            )
             .with_room_config(
                 api.RoomConfiguration(
                     name=room,

@@ -103,6 +103,8 @@ class Settings(BaseSettings):
     evaluator_language_effort: Literal["low", "medium", "high"] = "medium"
     evaluator_technical_model: str = "openai/gpt-oss-20b"
     # Session resilience (plan S7).
+    client_ready_timeout_s: float = Field(default=30.0, gt=0)
+    client_probe_s: float = Field(default=2.0, gt=0)
     farewell_grace_s: float = Field(default=3.0, ge=0)
     farewell_max_wait_s: float = Field(default=8.0, gt=0)
     wrap_up_idle_s: float = Field(default=15.0, gt=0)

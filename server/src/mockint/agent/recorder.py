@@ -23,11 +23,14 @@ from mockint.domain.common import utc_now
 from mockint.domain.events import (
     AgentTurnEvent,
     AgentTurnPayload,
+    ClientReadyEvent,
+    ClientReadyPayload,
     ConnectionEvent,
     ConnectionPayload,
     ContinuationKind,
     ErrorEvent,
     ErrorPayload,
+    InterviewClosingEvent,
     InterviewClosingPayload,
     MetricsEvent,
     MetricsPayload,
@@ -38,7 +41,6 @@ from mockint.domain.events import (
     SessionStartedPayload,
     StageChangedEvent,
     StageChangedPayload,
-    TelemetryEvent,
     UserRequestEvent,
     UserRequestPayload,
     UserTurnEvent,
@@ -235,12 +237,18 @@ class SessionRecorder:
         if not self._closed:
             self._emit(UserRequestEvent(**self._envelope(), payload=UserRequestPayload(kind=kind)))
 
+    def on_client_ready(self, result: ClientReadyPayload) -> None:
+        if not self._closed:
+            self._emit(ClientReadyEvent(**self._envelope(), payload=result))
+
     def on_closing(
         self, trigger: Literal["farewell_reply", "reply_interrupted", "proactive"]
     ) -> None:
         if not self._closed:
             self._emit(
-                TelemetryEvent(**self._envelope(), payload=InterviewClosingPayload(trigger=trigger))
+                InterviewClosingEvent(
+                    **self._envelope(), payload=InterviewClosingPayload(trigger=trigger)
+                )
             )
 
     def on_connection(self, state: Literal["disconnected", "reconnected"]) -> None:

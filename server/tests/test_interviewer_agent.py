@@ -419,3 +419,21 @@ async def test_farewell_does_not_close_before_wrap_up(
     agent.committed_reply(llm.ChatMessage(role="assistant", content=[CLOSING_PHRASE]))
     assert not agent.closing
     await recorder.close("user")
+
+
+async def test_microphone_turn_before_start_cannot_trigger_a_reply(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder],
+) -> None:
+    from livekit.agents import StopResponse
+
+    agent, clock, recorder = setup
+    agent._director = InterviewDirector(
+        SessionConfig(scope=["python"], tech_level="senior", language_level="B2", duration_min=15),
+        clock=clock,
+    )
+    with pytest.raises(StopResponse):
+        await agent.on_user_turn_completed(
+            _ctx(agent), llm.ChatMessage(role="user", content=["Can you hear me?"])
+        )
+    assert not agent._director.started
+    await recorder.close("user")

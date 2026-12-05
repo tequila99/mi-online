@@ -247,7 +247,7 @@ class InterviewerAgent(Agent):
     async def on_user_turn_completed(
         self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
     ) -> None:
-        if self.closing:
+        if not self._director.started or self.closing:
             raise StopResponse()
         if self._refine_transcript is not None:
             self._refine_transcript(new_message)

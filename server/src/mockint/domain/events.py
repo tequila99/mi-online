@@ -197,11 +197,28 @@ class InterviewClosingPayload(TolerantModel):
 class TelemetryEvent(_EventEnvelope):
     """Internal diagnostics, deliberately outside the public SessionEvent contract."""
 
+    type: str
+    payload: TolerantModel
+
+
+class InterviewClosingEvent(TelemetryEvent):
     type: Literal["interview_closing"] = "interview_closing"
     payload: InterviewClosingPayload
 
 
-RecordedEvent = SessionEvent | TelemetryEvent
+class ClientReadyPayload(TolerantModel):
+    waited_ms: int = Field(ge=0)
+    outcome: Literal["ready", "timeout", "legacy_client", "gone"]
+    audio: Literal["running", "suspended", "closed", "unknown"] | None = None
+    mic: Literal["enabled", "denied", "unknown"] | None = None
+
+
+class ClientReadyEvent(TelemetryEvent):
+    type: Literal["client_ready"] = "client_ready"
+    payload: ClientReadyPayload
+
+
+RecordedEvent = SessionEvent | InterviewClosingEvent | ClientReadyEvent
 StoredEvent = RecordedEvent | UnknownEvent
 """What a storage reader may get back: a known event or a raw unknown one."""
 
@@ -221,6 +238,8 @@ def parse_event(raw: str | bytes | dict[str, Any]) -> StoredEvent:
     except ValidationError as exc:
         if any(err["type"] == "union_tag_invalid" for err in exc.errors()):
             if data.get("type") == "interview_closing":
-                return TelemetryEvent.model_validate(data)
+                return InterviewClosingEvent.model_validate(data)
+            if data.get("type") == "client_ready":
+                return ClientReadyEvent.model_validate(data)
             return UnknownEvent.model_validate(data)
         raise

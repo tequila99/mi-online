@@ -115,12 +115,24 @@ def test_naive_datetime_is_rejected() -> None:
         parse_event(raw)
 
 
-async def test_internal_telemetry_round_trip_and_old_reader(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("kind", "payload"),
+    [
+        ("interview_closing", {"trigger": "reply_interrupted"}),
+        (
+            "client_ready",
+            {"waited_ms": 25, "outcome": "ready", "audio": "running", "mic": "denied"},
+        ),
+    ],
+)
+async def test_internal_telemetry_round_trip_and_old_reader(
+    tmp_path: Path, kind: str, payload: dict[str, Any]
+) -> None:
     from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
     from mockint.domain.events import RecordedEvent
 
     raw = _raw("session_ended")
-    raw.update(type="interview_closing", payload={"trigger": "reply_interrupted"})
+    raw.update(type=kind, payload=payload)
     event = parse_event(raw)
     assert isinstance(event, TelemetryEvent)
     adapter: TypeAdapter[RecordedEvent] = TypeAdapter(RecordedEvent)
@@ -140,7 +152,16 @@ def test_invalid_telemetry_is_not_silently_unknown() -> None:
         parse_event(raw)
 
 
-async def test_telemetry_stays_out_of_public_events_and_diagnostic_timeline() -> None:
+@pytest.mark.parametrize(
+    ("kind", "payload"),
+    [
+        ("interview_closing", {"trigger": "farewell_reply"}),
+        ("client_ready", {"waited_ms": 25, "outcome": "ready"}),
+    ],
+)
+async def test_telemetry_stays_out_of_public_events_and_diagnostic_timeline(
+    kind: str, payload: dict[str, Any]
+) -> None:
     from types import SimpleNamespace
 
     from mockint.api.routes.sessions import list_session_events
@@ -149,7 +170,7 @@ async def test_telemetry_stays_out_of_public_events_and_diagnostic_timeline() ->
 
     raw = _raw("session_ended")
     public = parse_event(raw)
-    raw.update(type="interview_closing", payload={"trigger": "farewell_reply"})
+    raw.update(type=kind, payload=payload)
     telemetry = parse_event(raw)
     stored = [public, telemetry]
 

@@ -128,10 +128,40 @@ export function useLiveSession(sessionId: () => string) {
   })
   const audioElements = new Map<Track, HTMLMediaElement>()
   let startedAt: number | null = null
+  let supportsHandshake = false
+  let micSettled = false
+  let readySent = false
 
   const { registerInterval, removeInterval } = useInterval()
 
   const busy = computed(() => phase.value === 'connecting')
+
+  function isCurrentRoom(current: Room | null): boolean {
+    return !disposed && phase.value !== 'ended' && room.value === current
+  }
+
+  async function markReady(): Promise<void> {
+    const current = room.value
+    if (!current || !isCurrentRoom(current) || readySent || !micSettled || needsAudioUnlock.value
+      || !current.canPlaybackAudio || (meterContext && meterContext.state !== 'running')) return
+    readySent = true
+    if (supportsHandshake) {
+      try {
+        await current.localParticipant.setAttributes({
+          'mockint.ready': '1',
+          'mockint.ready_info': JSON.stringify({ audio: 'running', mic: micEnabled.value ? 'enabled' : 'denied' }),
+        })
+      } catch {
+        if (room.value === current) supportsHandshake = false
+      }
+    }
+    if (!isCurrentRoom(current)) return
+    // Keep the first start across reconnects, and restore the interval for each new room.
+    startedAt ??= Date.now()
+    registerInterval(() => {
+      elapsedS.value = Math.floor((Date.now() - (startedAt ?? Date.now())) / 1000)
+    }, 1000)
+  }
 
   function agentParticipant(): RemoteParticipant | undefined {
     return [...(room.value?.remoteParticipants.values() ?? [])].find(
@@ -141,7 +171,9 @@ export function useLiveSession(sessionId: () => string) {
 
   function bind(r: Room): void {
     r.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (!isCurrentRoom(r)) return
       if (platform.kind === 'telegram') needsAudioUnlock.value = !r.canPlaybackAudio
+      if (r.canPlaybackAudio) void markReady()
     })
     r.on(RoomEvent.MediaDevicesError, () => {
       if (platform.kind === 'telegram') fallback.value = 'device-error'
@@ -191,13 +223,16 @@ export function useLiveSession(sessionId: () => string) {
       if (message) liveHint.value = message
     })
     r.on(RoomEvent.Reconnecting, () => {
+      if (!isCurrentRoom(r)) return
       liveHint.value = undefined
       phase.value = 'reconnecting'
     })
     r.on(RoomEvent.Reconnected, () => {
+      if (!isCurrentRoom(r)) return
       phase.value = 'live'
     })
     r.on(RoomEvent.Disconnected, () => {
+      if (!isCurrentRoom(r)) return
       cancelAnimationFrame(meterFrame)
       meterFrame = 0
       clearMeter('agent')
@@ -260,7 +295,7 @@ export function useLiveSession(sessionId: () => string) {
     const { data, error: err, response } = await api.POST('/api/sessions/{session_id}/token', {
       params: { path: { session_id: sessionId() } },
     })
-    if (disposed) return
+    if (disposed || phase.value !== 'connecting') return
     if (!data) {
       await disconnectRoom()
       if (isBlockedError(err)) {
@@ -282,31 +317,36 @@ export function useLiveSession(sessionId: () => string) {
       return
     }
     void useProfileStore().refresh()
+    let connectingRoom: Room | undefined
     try {
       await disconnectRoom(true)
       if (!meterFrame) meterFrame = requestAnimationFrame(readMeters)
       const next = new Room({ adaptiveStream: true, dynacast: true, webAudioMix: meterContext ? { audioContext: meterContext } : false })
       bind(next)
+      connectingRoom = next
       room.value = next
       await next.connect(data.url, data.token)
-      if (disposed) { await disconnectRoom(); return }
+      if (!isCurrentRoom(next)) return
+      try {
+        await next.localParticipant.setAttributes({ 'mockint.client': '2' })
+        if (room.value === next) supportsHandshake = true
+      } catch {
+        if (room.value === next) supportsHandshake = false
+      }
+      if (!isCurrentRoom(next)) return
       try {
         if (platform.kind === 'telegram') await audioAttempt(() => next.startAudio())
         else await next.startAudio()
       } catch {
+        if (!isCurrentRoom(next)) return
         if (platform.kind !== 'telegram') throw new Error('Audio playback failed')
         needsAudioUnlock.value = true
       }
-      if (disposed) return
+      if (!isCurrentRoom(next)) return
       if (platform.kind === 'telegram' && !next.canPlaybackAudio) needsAudioUnlock.value = true
       phase.value = 'live'
-      // The interview clock on the server never stops, so neither does ours: it counts from the
-      // first connection, also across drops.
-      startedAt ??= Date.now()
-      registerInterval(() => {
-        elapsedS.value = Math.floor((Date.now() - (startedAt ?? Date.now())) / 1000)
-      }, 1000)
     } catch (e) {
+      if (!isCurrentRoom(connectingRoom ?? room.value)) return
       if (platform.kind === 'telegram') fallback.value = 'device-error'
       error.value = describeError(e, i18n.global.t('session.connectionFailed'))
       await disconnectRoom()
@@ -319,10 +359,11 @@ export function useLiveSession(sessionId: () => string) {
   }
 
   async function unlockAudio(): Promise<void> {
+    const current = room.value
     try {
       // Invoke both synchronously in this new gesture, before awaiting anything.
       await audioAttempt(() => Promise.all([meterContext?.resume(), room.value?.startAudio()]))
-      if (disposed) return
+      if (!isCurrentRoom(current)) return
       if (meterContext?.state !== 'running' || (room.value && !room.value.canPlaybackAudio)) {
         fallback.value = 'playback-blocked'
         needsAudioUnlock.value = false
@@ -330,8 +371,9 @@ export function useLiveSession(sessionId: () => string) {
       }
       needsAudioUnlock.value = false
       if (!room.value) await connect()
+      else await markReady()
     } catch {
-      if (!disposed) {
+      if (isCurrentRoom(current)) {
         needsAudioUnlock.value = false
         fallback.value = 'playback-blocked'
       }
@@ -339,17 +381,25 @@ export function useLiveSession(sessionId: () => string) {
   }
 
   async function setMic(enabled: boolean): Promise<void> {
+    const current = room.value
+    if (!current || disposed) return
     micPending.value = enabled
     try {
-      await room.value?.localParticipant.setMicrophoneEnabled(enabled)
+      await current.localParticipant.setMicrophoneEnabled(enabled)
+      if (!isCurrentRoom(current)) return
       micEnabled.value = enabled
       error.value = ''
     } catch (e) {
+      if (!isCurrentRoom(current)) return
       micEnabled.value = false
       if (platform.kind === 'telegram') fallback.value = 'device-error'
       error.value = micDeniedHint(e) ?? describeError(e, i18n.global.t('session.micFailed'))
     } finally {
-      micPending.value = false
+      if (isCurrentRoom(current)) {
+        micPending.value = false
+        micSettled = true
+        await markReady()
+      }
     }
   }
   async function ask(method: 'request' | 'end', payload: string): Promise<boolean> {
@@ -391,6 +441,9 @@ export function useLiveSession(sessionId: () => string) {
     removeInterval()
     const current = room.value
     room.value = null
+    supportsHandshake = false
+    micSettled = false
+    readySent = false
     liveHint.value = undefined
     agentTracks.clear()
     for (const [track, el] of audioElements) {
