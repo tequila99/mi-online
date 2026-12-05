@@ -53,12 +53,16 @@ class InterviewDirector:
     def is_over(self) -> bool:
         return self._machine.is_over
 
+    @property
+    def started(self) -> bool:
+        return self._machine.started
+
     def start(self) -> StageChange:
         return self._machine.start()
 
     def tick(self) -> StageChange | None:
         """Call before each interviewer turn and on a timer; returns a change when due."""
-        return self._machine.tick()
+        return self._machine.tick() if self.started else None
 
     def note_asked(self, interviewer_text: str) -> None:
         """Remember what the interviewer said, so the question bank can avoid repeats."""

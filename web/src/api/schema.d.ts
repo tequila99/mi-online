@@ -1293,6 +1293,104 @@ export interface components {
             /** Prompt Version */
             prompt_version: string;
         };
+        /** PlaybackClient */
+        PlaybackClient: {
+            /** Audio Context Not Running */
+            audio_context_not_running: number;
+            /** Cannot Playback */
+            cannot_playback: number;
+            /** Concealed Pct */
+            concealed_pct?: number | null;
+            /** Jitter Ms Max */
+            jitter_ms_max?: number | null;
+            /** Packet Loss Pct */
+            packet_loss_pct?: number | null;
+            /** Windows */
+            windows: number;
+        };
+        /** PlaybackClosing */
+        PlaybackClosing: {
+            /** Offset Ms */
+            offset_ms: number;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "farewell_reply" | "reply_interrupted" | "proactive";
+        };
+        /** PlaybackInterruptions */
+        PlaybackInterruptions: {
+            /** Count */
+            count: number;
+            /** Resumed */
+            resumed: number;
+        };
+        /** PlaybackReady */
+        PlaybackReady: {
+            /** Audio */
+            audio?: ("running" | "suspended" | "closed" | "unknown") | null;
+            /** Mic */
+            mic?: ("enabled" | "denied" | "unknown") | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "ready" | "timeout" | "legacy_client" | "gone";
+            /** Waited Ms */
+            waited_ms: number;
+        };
+        /** PlaybackSummary */
+        PlaybackSummary: {
+            client: components["schemas"]["PlaybackClient"];
+            closing?: components["schemas"]["PlaybackClosing"] | null;
+            interruptions: components["schemas"]["PlaybackInterruptions"];
+            ready?: components["schemas"]["PlaybackReady"] | null;
+            tts: components["schemas"]["PlaybackTTS"];
+            /** Windows */
+            windows?: components["schemas"]["PlaybackWindow"][] | null;
+        };
+        /** PlaybackTTS */
+        PlaybackTTS: {
+            /** Audio Ms */
+            audio_ms: number;
+            /** First Audio Ms P50 */
+            first_audio_ms_p50?: number | null;
+            /** First Audio Ms P95 */
+            first_audio_ms_p95?: number | null;
+            /** Interrupted */
+            interrupted: number;
+            /** Replies */
+            replies: number;
+        };
+        /** PlaybackWindow */
+        PlaybackWindow: {
+            /** Audio Context */
+            audio_context?: ("running" | "suspended" | "closed" | "interrupted" | "unknown") | null;
+            /** Can Playback */
+            can_playback?: boolean | null;
+            /** Concealed Samples */
+            concealed_samples?: number | null;
+            /** Concealment Events */
+            concealment_events?: number | null;
+            /** Inserted Samples */
+            inserted_samples?: number | null;
+            /** Jitter Buffer Ms */
+            jitter_buffer_ms?: number | null;
+            /** Jitter Ms */
+            jitter_ms?: number | null;
+            /** Offset Ms */
+            offset_ms: number;
+            /** Packets Lost */
+            packets_lost?: number | null;
+            /** Packets Received */
+            packets_received?: number | null;
+            /** Removed Samples */
+            removed_samples?: number | null;
+            /** Rtt Ms */
+            rtt_ms?: number | null;
+            /** Samples Received */
+            samples_received?: number | null;
+        };
         /**
          * Progress
          * @description Comparison with earlier sessions, computed by code from ``level_history``.
@@ -1534,6 +1632,7 @@ export interface components {
              * @enum {string}
              */
             log_status: "complete" | "incomplete" | "empty" | "unreadable";
+            playback?: components["schemas"]["PlaybackSummary"] | null;
             /** Report Status */
             report_status: string | null;
             /**
@@ -1547,7 +1646,7 @@ export interface components {
             transcript?: components["schemas"]["DiagnosticTurn"][] | null;
             /**
              * Version
-             * @default 1
+             * @default 2
              */
             version: number;
         };
@@ -3452,6 +3551,7 @@ export interface operations {
         parameters: {
             query?: {
                 include_transcript?: boolean;
+                include_playback_windows?: boolean;
             };
             header?: never;
             path: {

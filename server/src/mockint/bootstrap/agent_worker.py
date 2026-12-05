@@ -17,6 +17,7 @@ from uuid import UUID
 
 from livekit import rtc
 from livekit.agents import AgentServer, ErrorEvent, JobContext, JobProcess, cli, llm, room_io, stt
+from livekit.agents.utils.participant import wait_for_participant, wait_for_participant_attribute
 from livekit.agents.voice.events import ConversationItemAddedEvent
 from livekit.plugins import openai, silero
 
@@ -32,6 +33,7 @@ from mockint.adapters.postgres.repositories import (
 )
 from mockint.agent.connection import ConnectionWatcher
 from mockint.agent.controls import ControlError, SessionControls
+from mockint.agent.handshake import await_client_ready
 from mockint.agent.interviewer_agent import HintState, InterviewerAgent, dialogue_turns
 from mockint.agent.plugins.stt import is_permanent
 from mockint.agent.recorder import EndReason, SessionRecorder
@@ -74,7 +76,7 @@ CONTROL_ERROR_CODE = 1500  # application-defined RPC error codes start at 1001
 
 
 def register_controls(participant: rtc.LocalParticipant, controls: SessionControls) -> None:
-    """Expose the candidate's commands as RPC methods ``request`` and ``end``."""
+    """Expose the candidate's commands and playback telemetry as RPC methods."""
 
     async def request(data: rtc.RpcInvocationData) -> str:
         try:
@@ -88,6 +90,13 @@ def register_controls(participant: rtc.LocalParticipant, controls: SessionContro
         except ControlError as exc:
             raise rtc.RpcError(CONTROL_ERROR_CODE, str(exc)) from exc
 
+    async def stats(data: rtc.RpcInvocationData) -> str:
+        try:
+            return await controls.stats(data.caller_identity, data.payload)
+        except ControlError as exc:
+            raise rtc.RpcError(CONTROL_ERROR_CODE, str(exc)) from exc
+
+    participant.register_rpc_method("stats", stats)
     participant.register_rpc_method("request", request)
     participant.register_rpc_method("end", end)
 
@@ -165,6 +174,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         max_completion_tokens=1000,
     )
     tts_ = build_tts(profile, settings)
+    tts_.on_reply_stats = recorder.on_tts_reply
     hint_llm = build_chat_llm(settings, max_completion_tokens=2000) if practice else None
     assistant = (
         InterviewAssistant(hint_llm, settings.scenario_model, hint_model=settings.hint_model)
@@ -194,6 +204,10 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         ),
     )
 
+    session_closed = asyncio.Event()
+    session.on("close", lambda _event: session_closed.set())
+    session.input.set_audio_enabled(False)
+
     await recorder.start()
     binding = RecorderBinding(
         session, recorder, stt_.pending, turn_detector=detector, refine_turn=stt_.commit_turn
@@ -222,7 +236,6 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         questions=question_source,
         session_brief=question_source.brief,
     )
-    recorder.on_stage_changed(director.start())
 
     @session.on("conversation_item_added")
     def remember_question(event: ConversationItemAddedEvent) -> None:
@@ -265,7 +278,13 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     def on_hint(state: HintState, answer: str | None) -> None:
         hint_updates.put_nowait((state, answer))
 
+    timer_end_notified = False
+
     async def notify_timer_end() -> None:
+        nonlocal timer_end_notified
+        if timer_end_notified:
+            return
+        timer_end_notified = True
         try:
             async with asyncio.timeout(2):
                 await ctx.room.local_participant.publish_data(
@@ -282,6 +301,26 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
             recorder.refine_user_turn(corrected, cutoff)
             message.content = [" ".join(s.transcript.text for s in corrected)]
 
+    ending: asyncio.Task[None] | None = None
+
+    async def end_session(reason: EndReason) -> None:
+        nonlocal ending
+
+        async def run() -> None:
+            try:
+                await stt_.pending.wait_idle(3.0)
+                await binding.drain()
+                recorder.refine_user_turn(stt_.commit_turn(None), None)
+                await recorder.close(reason)
+                if reason == "timer":
+                    await notify_timer_end()
+            finally:
+                session.shutdown()
+
+        if ending is None:
+            ending = asyncio.create_task(run(), name="interview-finish")
+        await asyncio.shield(ending)
+
     agent = InterviewerAgent(
         director,
         recorder,
@@ -292,6 +331,12 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         refine_transcript=refine_transcript,
         on_timer_end=notify_timer_end,
         tts_start_buffer_s=settings.tts_start_buffer_s,
+        # "timer" means a regular finish: either time ran out or the farewell was said, which
+        # only happens in WRAP_UP. Reports rely on it (completed session, reached_wrap_up).
+        finish_session=lambda: end_session("timer"),
+        farewell_grace_s=settings.farewell_grace_s,
+        farewell_max_wait_s=settings.farewell_max_wait_s,
+        wrap_up_idle_s=settings.wrap_up_idle_s,
     )
 
     async def stop_timer() -> None:
@@ -300,11 +345,6 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
 
     ctx.add_shutdown_callback(stop_timer)
 
-    async def end_session(reason: EndReason) -> None:
-        await binding.drain()
-        await recorder.close(reason)
-        session.shutdown()
-
     async def end_after_grace() -> None:
         """The candidate did not come back within the reconnect window (plan S7)."""
         await end_session("disconnect")
@@ -312,7 +352,11 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     async def end_on_request() -> None:
         await end_session("user")
 
+    greeting_started = False
+
     async def welcome_back() -> None:
+        if not greeting_started or agent.closing or ending is not None:
+            return
         session.generate_reply(
             instructions="The candidate lost the connection and is back. Welcome them back in "
             "one short sentence and repeat your last question."
@@ -335,6 +379,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         reply=lambda note: session.generate_reply(instructions=note),
         end=end_on_request,
         dialogue=lambda: dialogue_turns(agent.chat_ctx),
+        can_reply=lambda: greeting_started and not agent.closing and ending is None,
     )
     register_controls(ctx.room.local_participant, controls)
 
@@ -368,7 +413,49 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         room_options=room_io.RoomOptions(close_on_disconnect=False),
         record={"audio": True, "traces": False, "logs": False, "transcript": False},
     )
+
+    class ClientRoom:
+        async def wait_for_participant(self, identity: str) -> None:
+            await wait_for_participant(ctx.room, identity=identity)
+
+        async def wait_for_attribute(self, identity: str, attribute: str, value: str) -> None:
+            await wait_for_participant_attribute(
+                ctx.room, identity=identity, attribute=attribute, value=value
+            )
+
+        def attributes(self, identity: str) -> dict[str, str] | None:
+            participant = ctx.room.remote_participants.get(identity)
+            if not ctx.room.isconnected() or participant is None:
+                return None
+            return participant.attributes
+
+    room_view = ClientRoom()
+    readiness_started = time.monotonic()
+    while True:
+        ready = await await_client_ready(
+            room_view,
+            CANDIDATE_IDENTITY,
+            probe_s=settings.client_probe_s,
+            timeout_s=settings.client_ready_timeout_s,
+            closed=session_closed,
+        )
+        if session_closed.is_set() or ending is not None:
+            return
+        if ready.outcome != "gone" and room_view.attributes(CANDIDATE_IDENTITY) is not None:
+            break
+        # Keep the reconnect window without starting the interview in an empty room.
+        await asyncio.sleep(0.1)
+    recorder.on_client_ready(
+        ready.model_copy(
+            update={
+                "waited_ms": round((time.monotonic() - readiness_started) * 1000),
+            }
+        )
+    )
+    recorder.on_stage_changed(director.start())
     agent.start_timer(session)
+    session.input.set_audio_enabled(True)
+    greeting_started = True
     # Noise right after the microphone opens must not cancel the greeting.
     session.generate_reply(allow_interruptions=False)
     await mark_started(session_id, user_id, settings)

@@ -9,6 +9,7 @@ from mockint.domain.events import (
     SessionEndedEvent,
     SessionEvent,
     SessionStartedEvent,
+    TelemetryEvent,
     UnknownEvent,
     parse_event,
 )
@@ -38,7 +39,11 @@ def test_parse_accepts_json_text() -> None:
 
 def test_every_known_type_round_trips() -> None:
     adapter: TypeAdapter[SessionEvent] = TypeAdapter(SessionEvent)
-    known = [e for e in map(parse_event, _raw_events()) if not isinstance(e, UnknownEvent)]
+    known = [
+        e
+        for e in map(parse_event, _raw_events())
+        if not isinstance(e, (UnknownEvent, TelemetryEvent))
+    ]
     assert len({e.type for e in known}) == 8
     for event in known:
         assert adapter.validate_json(adapter.dump_json(event)) == event
@@ -108,3 +113,80 @@ def test_naive_datetime_is_rejected() -> None:
     raw["ts"] = "2026-11-16T10:00:00"
     with pytest.raises(ValidationError):
         parse_event(raw)
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload"),
+    [
+        ("interview_closing", {"trigger": "reply_interrupted"}),
+        (
+            "client_ready",
+            {"waited_ms": 25, "outcome": "ready", "audio": "running", "mic": "denied"},
+        ),
+    ],
+)
+async def test_internal_telemetry_round_trip_and_old_reader(
+    tmp_path: Path, kind: str, payload: dict[str, Any]
+) -> None:
+    from mockint.adapters.jsonl_event_log import JsonlSessionEventLog
+    from mockint.domain.events import RecordedEvent
+
+    raw = _raw("session_ended")
+    raw.update(type=kind, payload=payload)
+    event = parse_event(raw)
+    assert isinstance(event, TelemetryEvent)
+    adapter: TypeAdapter[RecordedEvent] = TypeAdapter(RecordedEvent)
+    assert parse_event(adapter.dump_json(event)) == event
+    assert UnknownEvent.model_validate(raw).payload == raw["payload"]
+    with pytest.raises(ValidationError, match="union_tag_invalid"):
+        TypeAdapter(SessionEvent).validate_python(raw)
+    log = JsonlSessionEventLog(tmp_path)
+    await log.append(event)
+    assert await log.read(event.session_id) == [event]
+
+
+def test_invalid_telemetry_is_not_silently_unknown() -> None:
+    raw = _raw("session_ended")
+    raw.update(type="interview_closing", payload={"trigger": "anything"})
+    with pytest.raises(ValidationError):
+        parse_event(raw)
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload"),
+    [
+        ("interview_closing", {"trigger": "farewell_reply"}),
+        ("client_ready", {"waited_ms": 25, "outcome": "ready"}),
+    ],
+)
+async def test_telemetry_stays_out_of_public_events_and_diagnostic_timeline(
+    kind: str, payload: dict[str, Any]
+) -> None:
+    from types import SimpleNamespace
+
+    from mockint.api.routes.sessions import list_session_events
+    from mockint.application.diagnostics import build_diagnostics
+    from mockint.domain.records import SessionRecord, SessionStatus
+
+    raw = _raw("session_ended")
+    public = parse_event(raw)
+    raw.update(type=kind, payload=payload)
+    telemetry = parse_event(raw)
+    stored = [public, telemetry]
+
+    async def events(_user_id: object, _session_id: object) -> object:
+        return stored
+
+    services: Any = SimpleNamespace(session_service=SimpleNamespace(events=events))
+    assert await list_session_events(public.session_id, services, public.id) == [public]
+    started = parse_event(_raw("session_started"))
+    assert isinstance(started, SessionStartedEvent)
+    record = SessionRecord(
+        id=public.session_id,
+        user_id=started.payload.user_id,
+        config=started.payload.config,
+        status=SessionStatus.COMPLETED,
+        created_at=started.ts,
+    )
+    diagnostics = build_diagnostics(record, stored, None, include_transcript=False)
+    assert [event.type for event in diagnostics.events] == ["session_ended"]

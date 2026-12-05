@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from livekit.agents import Agent, AgentSession, llm, stt, tts, vad
 from livekit.agents.voice.events import (
+    AgentFalseInterruptionEvent,
     CloseEvent,
     CloseReason,
     ConversationItemAddedEvent,
@@ -95,6 +96,7 @@ class RecorderBinding:
         self._chain.set_result(None)
         session.on("conversation_item_added", self._on_item)
         session.on("error", self._on_error)
+        session.on("agent_false_interruption", self._on_interruption)
         session.on("close", self._on_close)
 
     def _then(self, step: Callable[[], Awaitable[None]]) -> None:
@@ -163,6 +165,12 @@ class RecorderBinding:
 
             self._then(agent_step)
 
+    def _on_interruption(self, ev: AgentFalseInterruptionEvent) -> None:
+        async def step() -> None:
+            self._recorder.on_interruption(ev.resumed)
+
+        self._then(step)
+
     def _on_error(self, ev: ErrorEvent) -> None:
         component = type(ev.source).__name__ if ev.source is not None else "session"
         # ev.error is an STTError/LLMError/TTSError wrapper; the cause is inside it.
@@ -180,6 +188,7 @@ class RecorderBinding:
         reason = _CLOSE_REASONS.get(ev.reason, "disconnect")
 
         async def step() -> None:
+            await self._pending.wait_idle(SEGMENT_WAIT_S)
             if self._refine_turn is not None:
                 corrected = self._refine_turn(None)
                 self._recorder.refine_user_turn(corrected, None)

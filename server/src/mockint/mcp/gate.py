@@ -59,6 +59,7 @@ _ARGUMENTS = {
     "user_id",
     "blocks_cursor",
     "include_text",
+    "include_windows",
     "target_type",
     "target_id",
     "tier_code",

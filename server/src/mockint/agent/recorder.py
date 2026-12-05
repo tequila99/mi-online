@@ -23,20 +23,30 @@ from mockint.domain.common import utc_now
 from mockint.domain.events import (
     AgentTurnEvent,
     AgentTurnPayload,
+    ClientReadyEvent,
+    ClientReadyPayload,
     ConnectionEvent,
     ConnectionPayload,
     ContinuationKind,
     ErrorEvent,
     ErrorPayload,
+    InterruptionEvent,
+    InterruptionPayload,
+    InterviewClosingEvent,
+    InterviewClosingPayload,
     MetricsEvent,
     MetricsPayload,
+    PlaybackStatsEvent,
+    PlaybackStatsPayload,
+    RecordedEvent,
     SessionEndedEvent,
     SessionEndedPayload,
-    SessionEvent,
     SessionStartedEvent,
     SessionStartedPayload,
     StageChangedEvent,
     StageChangedPayload,
+    TTSReplyEvent,
+    TTSReplyPayload,
     UserRequestEvent,
     UserRequestPayload,
     UserTurnEvent,
@@ -106,7 +116,7 @@ class SessionRecorder:
         self._pending: list[Segment] = []
         self._last_user_seq: int | None = None
         self._last_user: UserMessage | None = None
-        self._queue: asyncio.Queue[tuple[SessionEvent, tuple[str, bytes] | None] | None] = (
+        self._queue: asyncio.Queue[tuple[RecordedEvent, tuple[str, bytes] | None] | None] = (
             asyncio.Queue()
         )
         self._writer: asyncio.Task[None] | None = None
@@ -233,6 +243,34 @@ class SessionRecorder:
         if not self._closed:
             self._emit(UserRequestEvent(**self._envelope(), payload=UserRequestPayload(kind=kind)))
 
+    def on_playback_stats(self, stats: PlaybackStatsPayload) -> None:
+        if not self._closed:
+            self._emit(PlaybackStatsEvent(**self._envelope(), payload=stats))
+
+    def on_tts_reply(self, stats: TTSReplyPayload) -> None:
+        if not self._closed:
+            self._emit(TTSReplyEvent(**self._envelope(), payload=stats))
+
+    def on_interruption(self, resumed: bool) -> None:
+        if not self._closed:
+            self._emit(
+                InterruptionEvent(**self._envelope(), payload=InterruptionPayload(resumed=resumed))
+            )
+
+    def on_client_ready(self, result: ClientReadyPayload) -> None:
+        if not self._closed:
+            self._emit(ClientReadyEvent(**self._envelope(), payload=result))
+
+    def on_closing(
+        self, trigger: Literal["farewell_reply", "reply_interrupted", "proactive"]
+    ) -> None:
+        if not self._closed:
+            self._emit(
+                InterviewClosingEvent(
+                    **self._envelope(), payload=InterviewClosingPayload(trigger=trigger)
+                )
+            )
+
     def on_connection(self, state: Literal["disconnected", "reconnected"]) -> None:
         if not self._closed:
             self._emit(ConnectionEvent(**self._envelope(), payload=ConnectionPayload(state=state)))
@@ -262,7 +300,7 @@ class SessionRecorder:
             "offset_ms": self._offset_ms(self._wall()),
         }
 
-    def _emit(self, event: SessionEvent, blob: tuple[str, bytes] | None = None) -> None:
+    def _emit(self, event: RecordedEvent, blob: tuple[str, bytes] | None = None) -> None:
         self._queue.put_nowait((event, blob))
 
     def _emit_user_turn(

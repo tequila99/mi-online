@@ -337,3 +337,103 @@ async def test_transcript_is_refined_before_language_and_reply_instructions(
     await agent.on_user_turn_completed(context, message)
     assert message.text_content == "A unique key can include null."
     assert len(context.items) == 1
+
+
+async def test_speculative_farewell_only_closes_its_own_committed_reply(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from livekit.agents import StopResponse
+
+    from mockint.agent.farewell import Farewell
+    from mockint.application.interviewer import CLOSING_PHRASE
+
+    agent, clock, recorder = setup
+    clock.now += stage_starts(30 * 60)[InterviewStage.WRAP_UP] + 1
+    agent._director.tick()
+    agent._director.note_asked("Do you have any questions for me?")
+    agent._director.tick()
+    assert agent._director.stage is InterviewStage.WRAP_UP
+    triggers: list[str] = []
+    agent._farewell = Farewell(
+        clock=lambda: clock.now, finish=_noop, say_goodbye=lambda: None, on_closing=triggers.append
+    )
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def generate(_agent: object, ctx: llm.ChatContext, *_args: object) -> AsyncIterator[str]:
+        if any(
+            isinstance(item, llm.ChatMessage) and item.text_content == "farewell"
+            for item in ctx.items
+        ):
+            yield CLOSING_PHRASE
+        else:
+            started.set()
+            await release.wait()
+            yield "Could you repeat?"
+
+    monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
+    first = _ctx(agent)
+    first.add_message(role="user", content="farewell")
+    farewell = await _run(agent, first)
+    marker = farewell[-1]
+    assert isinstance(marker, llm.ChatChunk)
+    assert marker.delta is not None
+    assert marker.delta.extra == {"interview_farewell": True}
+    assert not agent.closing  # speculative generation has not played
+    second = asyncio.create_task(_run(agent, _ctx(agent)))
+    await started.wait()
+    agent.committed_reply(llm.ChatMessage(role="assistant", content=["Could you repeat?"]))
+    assert not agent.closing  # cancelled speculation must not taint another message
+    agent.committed_reply(
+        llm.ChatMessage(
+            role="assistant",
+            content=["Thanks for your time"],
+            interrupted=True,
+            extra=marker.delta.extra,
+        )
+    )
+    assert agent.closing  # the newer speculative generation did not erase the old marker
+    assert triggers == ["reply_interrupted"]
+    with pytest.raises(StopResponse):
+        await agent.on_user_turn_completed(
+            _ctx(agent), llm.ChatMessage(role="user", content=["Goodbye! Any other questions?"])
+        )
+    release.set()
+    await second
+    assert await _run(agent, _ctx(agent)) == []
+    await recorder.close("timer")
+
+
+async def test_farewell_does_not_close_before_wrap_up(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder],
+) -> None:
+    from mockint.agent.farewell import Farewell
+    from mockint.application.interviewer import CLOSING_PHRASE
+
+    agent, clock, recorder = setup
+    agent._farewell = Farewell(
+        clock=lambda: clock.now, finish=_noop, say_goodbye=lambda: None, on_closing=lambda _: None
+    )
+    agent.committed_reply(llm.ChatMessage(role="assistant", content=[CLOSING_PHRASE]))
+    assert not agent.closing
+    await recorder.close("user")
+
+
+async def test_microphone_turn_before_start_cannot_trigger_a_reply(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder],
+) -> None:
+    from livekit.agents import StopResponse
+
+    agent, clock, recorder = setup
+    agent._director = InterviewDirector(
+        SessionConfig(scope=["python"], tech_level="senior", language_level="B2", duration_min=15),
+        clock=clock,
+    )
+    with pytest.raises(StopResponse):
+        await agent.on_user_turn_completed(
+            _ctx(agent), llm.ChatMessage(role="user", content=["Can you hear me?"])
+        )
+    assert not agent._director.started
+    await recorder.close("user")

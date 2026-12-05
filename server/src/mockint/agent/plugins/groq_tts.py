@@ -3,13 +3,21 @@
 import asyncio
 import logging
 import wave
+from collections.abc import Callable
+from contextlib import aclosing
 from typing import Any
 
 import httpx2
-from livekit.agents import APIConnectionError, APIError, APIStatusError, tts, utils
+from livekit.agents import APIConnectionError, APIError, APIStatusError, llm, tts, utils
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions
 
-from mockint.adapters.groq_tts import GroqSpeech, speech_chunks, take_pieces
+# The task-local handle also identifies preemptive speech, unlike session.current_speech.
+# Pinned SDK integration: covered by tests, as is the generation helper in interviewer_agent.
+from livekit.agents.voice.agent_activity import _SpeechHandleContextVar
+from livekit.agents.voice.speech_handle import SpeechHandle
+
+from mockint.adapters.groq_tts import GroqSpeech, SpeechChunkStats, speech_chunks, take_pieces
+from mockint.domain.events import TTSReplyPayload
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +31,7 @@ class GroqTTS(tts.TTS[Any]):
             capabilities=tts.TTSCapabilities(streaming=True), sample_rate=24000, num_channels=1
         )
         self.speech = GroqSpeech(client, model=model, voice=voice)
+        self.on_reply_stats: Callable[[TTSReplyPayload], None] | None = None
 
     @property
     def model(self) -> str:
@@ -57,6 +66,8 @@ class OrpheusStream(tts.SynthesizeStream):
     def __init__(self, parent: GroqTTS, *, conn_options: APIConnectOptions) -> None:
         super().__init__(tts=parent, conn_options=conn_options)
         self.parent = parent
+        self._stats: list[SpeechChunkStats] = []
+        self._speech_handle = _SpeechHandleContextVar.get(None)
 
     async def _run(self, output_emitter: tts.AudioEmitter) -> None:
         """Speak sentence by sentence while the LLM is still writing the reply.
@@ -100,20 +111,23 @@ class OrpheusStream(tts.SynthesizeStream):
                     segment_id = utils.shortuuid()
                 try:
                     for chunk in speech_chunks(piece):
-                        async for pcm in self.parent.speech.stream_chunk(chunk):
-                            if not initialized:
-                                output_emitter.initialize(
-                                    request_id=segment_id,
-                                    sample_rate=24000,
-                                    num_channels=1,
-                                    mime_type="audio/pcm",
-                                    stream=True,
-                                )
-                                initialized = True
-                            if not started:
-                                output_emitter.start_segment(segment_id=segment_id)
-                                started = True
-                            output_emitter.push(pcm)
+                        async with aclosing(
+                            self.parent.speech.stream_chunk(chunk, on_stats=self._stats.append)
+                        ) as audio:
+                            async for pcm in audio:
+                                if not initialized:
+                                    output_emitter.initialize(
+                                        request_id=segment_id,
+                                        sample_rate=24000,
+                                        num_channels=1,
+                                        mime_type="audio/pcm",
+                                        stream=True,
+                                    )
+                                    initialized = True
+                                if not started:
+                                    output_emitter.start_segment(segment_id=segment_id)
+                                    started = True
+                                output_emitter.push(pcm)
                 except httpx2.HTTPStatusError as exc:
                     # Never turn exhausted quota into a hidden voice queue/retry loop.
                     raise APIStatusError(
@@ -135,3 +149,29 @@ class OrpheusStream(tts.SynthesizeStream):
             await asyncio.gather(*tasks)
         finally:
             await utils.aio.cancel_and_wait(*tasks)
+            if self._stats and self.parent.on_reply_stats is not None:
+                first = [s.first_audio_ms for s in self._stats if s.first_audio_ms is not None]
+                stats = TTSReplyPayload(
+                    chunks=len(self._stats),
+                    chars=sum(s.chars for s in self._stats),
+                    audio_ms=sum(s.audio_ms for s in self._stats),
+                    first_audio_ms_max=max(first) if first else None,
+                    total_ms_max=max(s.total_ms for s in self._stats),
+                )
+                callback = self.parent.on_reply_stats
+
+                def record(handle: SpeechHandle) -> None:
+                    # No committed assistant message means a discarded preemptive generation.
+                    if any(
+                        isinstance(item, llm.ChatMessage) and item.role == "assistant"
+                        for item in handle.chat_items
+                    ):
+                        callback(stats.model_copy(update={"interrupted": handle.interrupted}))
+
+                if self._speech_handle is not None:
+                    if self._speech_handle.done():
+                        record(self._speech_handle)
+                    else:
+                        self._speech_handle.add_done_callback(record)
+                else:
+                    callback(stats)

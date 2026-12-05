@@ -206,3 +206,17 @@ def test_repeat_after_interview_questions_does_not_name_an_old_question() -> Non
     assert director.stage in (InterviewStage.CANDIDATE_QUESTIONS, InterviewStage.WRAP_UP)
     note = director.request_note("repeat", dialogue=DIALOGUE)
     assert "How did you test it?" not in note
+
+
+def test_director_waits_for_explicit_start_before_advancing_clock() -> None:
+    clock = Clock()
+    director = InterviewDirector(_config(), clock=clock)
+    assert not director.started
+    clock.now += 3600
+    assert director.tick() is None
+    assert not director.is_over
+    assert director.remaining_s == 1800
+    director.start()
+    assert director.started
+    assert director.tick() is None
+    assert director.remaining_s == 1800
