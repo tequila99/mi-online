@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from livekit.agents import Agent, AgentSession, llm, stt, tts, vad
 from livekit.agents.voice.events import (
+    AgentFalseInterruptionEvent,
     CloseEvent,
     CloseReason,
     ConversationItemAddedEvent,
@@ -95,6 +96,7 @@ class RecorderBinding:
         self._chain.set_result(None)
         session.on("conversation_item_added", self._on_item)
         session.on("error", self._on_error)
+        session.on("agent_false_interruption", self._on_interruption)
         session.on("close", self._on_close)
 
     def _then(self, step: Callable[[], Awaitable[None]]) -> None:
@@ -162,6 +164,12 @@ class RecorderBinding:
                 self._recorder.on_agent_message(agent_msg)
 
             self._then(agent_step)
+
+    def _on_interruption(self, ev: AgentFalseInterruptionEvent) -> None:
+        async def step() -> None:
+            self._recorder.on_interruption(ev.resumed)
+
+        self._then(step)
 
     def _on_error(self, ev: ErrorEvent) -> None:
         component = type(ev.source).__name__ if ev.source is not None else "session"

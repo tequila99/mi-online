@@ -339,7 +339,10 @@ async def _every_tool_wraps_untrusted_text(world: dict[str, Any], client: Client
         ("admin_get_interview", {"interview_id": interview}),
         ("admin_get_report", {"interview_id": interview}),
         ("admin_get_transcript", {"interview_id": interview}),
-        ("admin_get_diagnostics", {"interview_id": interview, "include_text": True}),
+        (
+            "admin_get_diagnostics",
+            {"interview_id": interview, "include_text": True, "include_windows": True},
+        ),
         ("admin_list_tiers", {}),
         ("admin_list_audit", {"target_type": "user", "target_id": target}),
     ]
@@ -380,6 +383,8 @@ async def _every_tool_wraps_untrusted_text(world: dict[str, Any], client: Client
     assert results["admin_get_report"]["report"]["meta"]["interview_language"] == "en"
     assert decode(results["admin_get_transcript"]["turns"][1]["text"]) == EVIL
     diagnostics = results["admin_get_diagnostics"]
+    assert diagnostics["version"] == 2
+    assert diagnostics["playback"] is None
     assert "secret" not in json.dumps(diagnostics)
     assert len(diagnostics["transcript"]) == 2
     assert decode(diagnostics["config"]["mode"]) == f"{MARK} mode"
@@ -515,3 +520,37 @@ async def test_parallel_calls_and_deleted_interviews(
             gone = await client.call(admin, name, interview_id=str(world["interview"]))
             assert gone["isError"]
             assert gone["content"][0]["text"].endswith("Interview not found")
+
+
+async def test_playback_windows_are_opt_in_and_argument_is_audited(
+    world: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    from mockint.domain.events import PlaybackStatsEvent, PlaybackStatsPayload
+
+    await world["app"].state.services.events.append(
+        PlaybackStatsEvent(
+            id=uuid4(),
+            session_id=world["interview"],
+            seq=4,
+            ts=utc_now(),
+            offset_ms=10,
+            payload=PlaybackStatsPayload(jitter_ms=12, audio_context="running"),
+        )
+    )
+    async with connect(world) as client:
+        default = await client.call(
+            world["admin_token"], "admin_get_diagnostics", interview_id=str(world["interview"])
+        )
+        assert default["structuredContent"]["playback"]["windows"] is None
+        with caplog.at_level(logging.INFO, logger="mockint.mcp.audit"):
+            full = await client.call(
+                world["admin_token"],
+                "admin_get_diagnostics",
+                interview_id=str(world["interview"]),
+                include_windows=True,
+            )
+        playback = full["structuredContent"]["playback"]
+        assert playback["client"]["jitter_ms_max"] == 12
+        assert len(playback["windows"]) == 1
+        assert playback["windows"][0]["audio_context"] == "running"
+        assert "include_windows" in caplog.text

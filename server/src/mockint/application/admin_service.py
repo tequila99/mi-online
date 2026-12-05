@@ -101,10 +101,14 @@ class AdminService:
         return session
 
     async def diagnostics(
-        self, session: SessionRecord, *, include_text: bool
+        self, session: SessionRecord, *, include_text: bool, include_playback_windows: bool = False
     ) -> SessionDiagnostics:
         return await load_diagnostics(
-            session, self._events, self._reports, include_transcript=include_text
+            session,
+            self._events,
+            self._reports,
+            include_transcript=include_text,
+            include_playback_windows=include_playback_windows,
         )
 
     async def tiers(self) -> list[TierUsage]:

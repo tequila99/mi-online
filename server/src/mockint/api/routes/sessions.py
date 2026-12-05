@@ -248,13 +248,18 @@ async def get_session_diagnostics(
     services: ServicesDep,
     _admin: AdminDep,
     include_transcript: bool = False,
+    include_playback_windows: bool = False,
 ) -> Response:
     """Administrator-only export of any interview as a downloadable JSON file."""
     session = await services.sessions.get_any(session_id)
     if session is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found")
     document = await load_diagnostics(
-        session, services.events, services.reports, include_transcript=include_transcript
+        session,
+        services.events,
+        services.reports,
+        include_transcript=include_transcript,
+        include_playback_windows=include_playback_windows,
     )
     suffix = "-transcript" if include_transcript else ""
     return JSONResponse(

@@ -167,6 +167,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         max_completion_tokens=1000,
     )
     tts_ = build_tts(profile, settings)
+    tts_.on_reply_stats = recorder.on_tts_reply
     hint_llm = build_chat_llm(settings, max_completion_tokens=2000) if practice else None
     assistant = (
         InterviewAssistant(hint_llm, settings.scenario_model, hint_model=settings.hint_model)

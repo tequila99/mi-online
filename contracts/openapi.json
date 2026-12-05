@@ -1709,6 +1709,418 @@
         "title": "PassInfo",
         "type": "object"
       },
+      "PlaybackClient": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_context_not_running": {
+            "title": "Audio Context Not Running",
+            "type": "integer"
+          },
+          "cannot_playback": {
+            "title": "Cannot Playback",
+            "type": "integer"
+          },
+          "concealed_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concealed Pct"
+          },
+          "jitter_ms_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jitter Ms Max"
+          },
+          "packet_loss_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packet Loss Pct"
+          },
+          "windows": {
+            "title": "Windows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "windows",
+          "audio_context_not_running",
+          "cannot_playback"
+        ],
+        "title": "PlaybackClient",
+        "type": "object"
+      },
+      "PlaybackClosing": {
+        "additionalProperties": false,
+        "properties": {
+          "offset_ms": {
+            "title": "Offset Ms",
+            "type": "integer"
+          },
+          "trigger": {
+            "enum": [
+              "farewell_reply",
+              "reply_interrupted",
+              "proactive"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "offset_ms",
+          "trigger"
+        ],
+        "title": "PlaybackClosing",
+        "type": "object"
+      },
+      "PlaybackInterruptions": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "resumed": {
+            "title": "Resumed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "resumed"
+        ],
+        "title": "PlaybackInterruptions",
+        "type": "object"
+      },
+      "PlaybackReady": {
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "suspended",
+                  "closed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio"
+          },
+          "mic": {
+            "anyOf": [
+              {
+                "enum": [
+                  "enabled",
+                  "denied",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mic"
+          },
+          "outcome": {
+            "enum": [
+              "ready",
+              "timeout",
+              "legacy_client",
+              "gone"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "waited_ms": {
+            "title": "Waited Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "waited_ms",
+          "outcome"
+        ],
+        "title": "PlaybackReady",
+        "type": "object"
+      },
+      "PlaybackSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/PlaybackClient"
+          },
+          "closing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaybackClosing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interruptions": {
+            "$ref": "#/components/schemas/PlaybackInterruptions"
+          },
+          "ready": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaybackReady"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tts": {
+            "$ref": "#/components/schemas/PlaybackTTS"
+          },
+          "windows": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlaybackWindow"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windows"
+          }
+        },
+        "required": [
+          "tts",
+          "interruptions",
+          "client"
+        ],
+        "title": "PlaybackSummary",
+        "type": "object"
+      },
+      "PlaybackTTS": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_ms": {
+            "title": "Audio Ms",
+            "type": "number"
+          },
+          "first_audio_ms_p50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Audio Ms P50"
+          },
+          "first_audio_ms_p95": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Audio Ms P95"
+          },
+          "interrupted": {
+            "title": "Interrupted",
+            "type": "integer"
+          },
+          "replies": {
+            "title": "Replies",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "replies",
+          "audio_ms",
+          "interrupted"
+        ],
+        "title": "PlaybackTTS",
+        "type": "object"
+      },
+      "PlaybackWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_context": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "suspended",
+                  "closed",
+                  "interrupted",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Context"
+          },
+          "can_playback": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Playback"
+          },
+          "concealed_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concealed Samples"
+          },
+          "concealment_events": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concealment Events"
+          },
+          "inserted_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inserted Samples"
+          },
+          "jitter_buffer_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jitter Buffer Ms"
+          },
+          "jitter_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jitter Ms"
+          },
+          "offset_ms": {
+            "title": "Offset Ms",
+            "type": "integer"
+          },
+          "packets_lost": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packets Lost"
+          },
+          "packets_received": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packets Received"
+          },
+          "removed_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Samples"
+          },
+          "rtt_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rtt Ms"
+          },
+          "samples_received": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Samples Received"
+          }
+        },
+        "required": [
+          "offset_ms"
+        ],
+        "title": "PlaybackWindow",
+        "type": "object"
+      },
       "Progress": {
         "additionalProperties": false,
         "description": "Comparison with earlier sessions, computed by code from ``level_history``.",
@@ -2275,6 +2687,16 @@
             "title": "Log Status",
             "type": "string"
           },
+          "playback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaybackSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "report_status": {
             "anyOf": [
               {
@@ -2310,7 +2732,7 @@
             "title": "Transcript"
           },
           "version": {
-            "default": 1,
+            "default": 2,
             "title": "Version",
             "type": "integer"
           }
@@ -5861,6 +6283,16 @@
             "schema": {
               "default": false,
               "title": "Include Transcript",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_playback_windows",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Playback Windows",
               "type": "boolean"
             }
           }
