@@ -36,6 +36,8 @@ from mockint.domain.events import (
     InterviewClosingPayload,
     MetricsEvent,
     MetricsPayload,
+    PlaybackStatsEvent,
+    PlaybackStatsPayload,
     RecordedEvent,
     SessionEndedEvent,
     SessionEndedPayload,
@@ -240,6 +242,10 @@ class SessionRecorder:
     def on_user_request(self, kind: Literal["repeat"]) -> None:
         if not self._closed:
             self._emit(UserRequestEvent(**self._envelope(), payload=UserRequestPayload(kind=kind)))
+
+    def on_playback_stats(self, stats: PlaybackStatsPayload) -> None:
+        if not self._closed:
+            self._emit(PlaybackStatsEvent(**self._envelope(), payload=stats))
 
     def on_tts_reply(self, stats: TTSReplyPayload) -> None:
         if not self._closed:

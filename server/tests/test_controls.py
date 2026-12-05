@@ -98,3 +98,47 @@ async def test_repeat_after_closing_is_ignored(h: Harness) -> None:
     await h.recorder.close("timer")
     events = await JsonlSessionEventLog(h.tmp_path / "sessions").read(SESSION)
     assert not any(isinstance(e, UserRequestEvent) for e in events)
+
+
+async def test_stats_validate_limit_and_record_only_candidate_windows(h: Harness) -> None:
+    from mockint.domain.events import PlaybackStatsEvent
+
+    now = [0.0]
+    h.controls._clock = lambda: now[0]
+    with pytest.raises(ControlError, match="only the candidate"):
+        await h.controls.stats("stranger", '{"jitter_ms": 10}')
+    invalid = [
+        "",
+        "not json",
+        "[]",
+        "{}",
+        '{"audio_context":"secret"}',
+        '{"packets_received":-1}',
+        '{"packets_lost":1.5}',
+        '{"packets_received":true}',
+        '{"jitter_ms":"10"}',
+        '{"jitter_ms":NaN}',
+        '{"jitter_ms":Infinity}',
+        '{"packets_received":1000000001}',
+        '{"rtt_ms":600001}',
+        '{"can_playback":1}',
+        '{"unknown":"secret"}',
+        " " * 2049,
+    ]
+    for payload in invalid:
+        assert await h.controls.stats("candidate", payload) == "ok"
+    assert await h.controls.stats("candidate", '{"packets_received":100,"jitter_ms":10}') == "ok"
+    now[0] = 4.99
+    assert await h.controls.stats("candidate", '{"jitter_ms":99}') == "ok"
+    for index in range(1, 202):
+        now[0] = index * 5
+        assert await h.controls.stats("candidate", '{"jitter_ms":20,"can_playback":false}') == "ok"
+    await h.recorder.close("user")
+    events = await JsonlSessionEventLog(h.tmp_path / "sessions").read(SESSION)
+    windows = [e for e in events if isinstance(e, PlaybackStatsEvent)]
+    assert len(windows) == 200
+    assert windows[0].payload.packets_received == 100
+    assert windows[0].payload.jitter_ms == 10
+    assert all(e.payload.jitter_ms == 20 for e in windows[1:])
+    assert windows[-1].payload.can_playback is False
+    assert h.replies == []

@@ -76,7 +76,7 @@ CONTROL_ERROR_CODE = 1500  # application-defined RPC error codes start at 1001
 
 
 def register_controls(participant: rtc.LocalParticipant, controls: SessionControls) -> None:
-    """Expose the candidate's commands as RPC methods ``request`` and ``end``."""
+    """Expose the candidate's commands and playback telemetry as RPC methods."""
 
     async def request(data: rtc.RpcInvocationData) -> str:
         try:
@@ -90,6 +90,13 @@ def register_controls(participant: rtc.LocalParticipant, controls: SessionContro
         except ControlError as exc:
             raise rtc.RpcError(CONTROL_ERROR_CODE, str(exc)) from exc
 
+    async def stats(data: rtc.RpcInvocationData) -> str:
+        try:
+            return await controls.stats(data.caller_identity, data.payload)
+        except ControlError as exc:
+            raise rtc.RpcError(CONTROL_ERROR_CODE, str(exc)) from exc
+
+    participant.register_rpc_method("stats", stats)
     participant.register_rpc_method("request", request)
     participant.register_rpc_method("end", end)
 

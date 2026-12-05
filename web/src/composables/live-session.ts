@@ -16,6 +16,7 @@ import { i18n } from '@/i18n'
 import { usePlatform } from '@/composables/platform'
 import { preflight, type PreflightResult } from '@/features/session/mediaPreflight'
 import { speechBands } from '@/features/session/audioMeter'
+import { startPlaybackStats } from '@/features/session/playbackStats'
 import { api } from '@/api/client'
 import { describeError } from '@/api/errors'
 import { isQuotaError, quotaMessage } from '@/features/interviews/quota'
@@ -131,6 +132,7 @@ export function useLiveSession(sessionId: () => string) {
   let supportsHandshake = false
   let micSettled = false
   let readySent = false
+  let stopPlaybackStats: (() => void) | undefined
 
   const { registerInterval, removeInterval } = useInterval()
 
@@ -183,6 +185,7 @@ export function useLiveSession(sessionId: () => string) {
         if (participant.kind === ParticipantKind.AGENT) attachMeter('agent', track.mediaStreamTrack)
         if (track instanceof RemoteAudioTrack && participant.kind === ParticipantKind.AGENT) {
           agentTracks.add(track)
+          if (isCurrentRoom(r) && phase.value === 'live') restartPlaybackStats(r)
           track.setVolume(volume.value / 100)
         }
         const el = track.attach()
@@ -257,6 +260,17 @@ export function useLiveSession(sessionId: () => string) {
         captions.value = upsertCaption(captions.value, { id, who: 'interviewer', text, final: false })
       }
       captions.value = upsertCaption(captions.value, { id, who: 'interviewer', text, final: true })
+    })
+  }
+
+  function restartPlaybackStats(current: Room): void {
+    stopPlaybackStats?.()
+    stopPlaybackStats = startPlaybackStats({
+      track: () => agentTracks.values().next().value,
+      isLive: () => isCurrentRoom(current) && phase.value === 'live',
+      canPlayback: () => current.canPlaybackAudio,
+      context: meterContext,
+      send: (stats) => ask('stats', JSON.stringify(stats)),
     })
   }
 
@@ -345,6 +359,7 @@ export function useLiveSession(sessionId: () => string) {
       if (!isCurrentRoom(next)) return
       if (platform.kind === 'telegram' && !next.canPlaybackAudio) needsAudioUnlock.value = true
       phase.value = 'live'
+      restartPlaybackStats(next)
     } catch (e) {
       if (!isCurrentRoom(connectingRoom ?? room.value)) return
       if (platform.kind === 'telegram') fallback.value = 'device-error'
@@ -402,7 +417,7 @@ export function useLiveSession(sessionId: () => string) {
       }
     }
   }
-  async function ask(method: 'request' | 'end', payload: string): Promise<boolean> {
+  async function ask(method: 'request' | 'end' | 'stats', payload: string): Promise<boolean> {
     const agent = agentParticipant()
     if (!room.value || !agent) {
       return false
@@ -430,6 +445,8 @@ export function useLiveSession(sessionId: () => string) {
   }
 
   async function disconnectRoom(keepMeterContext = false): Promise<void> {
+    stopPlaybackStats?.()
+    stopPlaybackStats = undefined
     cancelAnimationFrame(meterFrame)
     meterFrame = 0
     clearMeter('agent')

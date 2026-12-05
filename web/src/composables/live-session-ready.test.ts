@@ -2,7 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, disposePinia, type Pinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
-import { RoomEvent } from 'livekit-client'
+import { ParticipantKind, RemoteAudioTrack, RoomEvent, Track } from 'livekit-client'
 
 import { api } from '@/api/client'
 import { PLATFORM_KEY } from '@/composables/platform'
@@ -16,7 +16,7 @@ const sdk = vi.hoisted(() => ({
   rpc: vi.fn<() => Promise<string>>(),
   register: vi.fn(),
   remove: vi.fn(),
-  rooms: [] as { canPlaybackAudio: boolean; emit: (event: string) => void }[],
+  rooms: [] as { canPlaybackAudio: boolean; emit: (event: string, ...args: unknown[]) => void }[],
 }))
 
 vi.mock('livekit-client', async (original) => {
@@ -29,10 +29,10 @@ vi.mock('livekit-client', async (original) => {
     state = 'connected'
     remoteParticipants = new Map([['agent', { kind: actual.ParticipantKind.AGENT, identity: 'agent' }]])
     localParticipant = { setAttributes: sdk.attributes, setMicrophoneEnabled: sdk.mic, performRpc: sdk.rpc }
-    private handlers = new Map<string, () => void>()
+    private handlers = new Map<string, (...args: unknown[]) => void>()
     constructor() { sdk.rooms.push(this) }
-    on(event: string, handler: () => void) { this.handlers.set(event, handler); return this }
-    emit(event: string) { this.handlers.get(event)?.() }
+    on(event: string, handler: (...args: unknown[]) => void) { this.handlers.set(event, handler); return this }
+    emit(event: string, ...args: unknown[]) { this.handlers.get(event)?.(...args) }
     connect = async () => {}
     startAudio = sdk.audio
     registerTextStreamHandler = () => {}
@@ -71,6 +71,8 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
   vi.stubGlobal('AudioContext', class {
     state = 'running'
+    addEventListener = vi.fn()
+    removeEventListener = vi.fn()
     resume = async () => { this.state = 'running' }
     close = async () => { this.state = 'closed' }
   })
@@ -287,4 +289,54 @@ it('ending during audio startup keeps ended phase while the end RPC is pending',
   end.resolve()
   await ending
   expect(live.phase.value).toBe('ended')
+})
+
+it('sends stats only while live and stops on end', async () => {
+  const live = session()
+  await live.connect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(sdk.rpc).toHaveBeenCalledWith(expect.objectContaining({
+    method: 'stats', destinationIdentity: 'agent',
+    payload: JSON.stringify({ can_playback: true, audio_context: 'running' }),
+  }))
+  const count = sdk.rpc.mock.calls.length
+  sdk.rooms[0]!.emit(RoomEvent.Reconnecting)
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(sdk.rpc).toHaveBeenCalledTimes(count)
+  sdk.rooms[0]!.emit(RoomEvent.Reconnected)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(sdk.rpc).toHaveBeenCalledTimes(count + 1)
+  await live.end()
+  const ended = sdk.rpc.mock.calls.length
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(sdk.rpc).toHaveBeenCalledTimes(ended)
+})
+
+it('captures losses during the greeting when the agent track arrives after connect', async () => {
+  const live = session()
+  await live.connect()
+  await vi.advanceTimersByTimeAsync(1000)
+  const getStats = vi.fn(async () => new Map([
+    ['audio', { id: 'audio', type: 'inbound-rtp', kind: 'audio', packetsReceived: 0, packetsLost: 0 }],
+  ]) as unknown as RTCStatsReport)
+  const track = Object.create(RemoteAudioTrack.prototype) as RemoteAudioTrack
+  Object.defineProperties(track, {
+    kind: { value: Track.Kind.Audio },
+    mediaStreamTrack: { value: {} },
+    receiver: { value: { getStats } },
+  })
+  vi.spyOn(track, 'attach').mockReturnValue(document.createElement('audio'))
+  vi.spyOn(track, 'detach').mockReturnValue(document.createElement('audio'))
+  vi.spyOn(track, 'setVolume').mockImplementation(() => {})
+  sdk.rooms[0]!.emit(RoomEvent.TrackSubscribed, track, {}, { kind: ParticipantKind.AGENT })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(getStats).toHaveBeenCalledTimes(1) // baseline at subscription, before the greeting
+  getStats.mockResolvedValue(new Map([
+    ['audio', { id: 'audio', type: 'inbound-rtp', kind: 'audio', packetsReceived: 90, packetsLost: 10 }],
+  ]) as unknown as RTCStatsReport)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(sdk.rpc).toHaveBeenLastCalledWith(expect.objectContaining({
+    method: 'stats', payload: JSON.stringify({ can_playback: true, audio_context: 'running',
+      packets_received: 90, packets_lost: 10 }),
+  }))
 })
