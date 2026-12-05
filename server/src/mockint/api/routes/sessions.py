@@ -31,7 +31,7 @@ from mockint.application.sessions import (
     SessionNotFoundError,
 )
 from mockint.domain.blocks import UserBlockedError
-from mockint.domain.events import SessionEvent, UnknownEvent
+from mockint.domain.events import SessionEvent, TelemetryEvent, UnknownEvent
 from mockint.domain.quota import QuotaExceeded
 from mockint.domain.records import InterviewHistoryRecord, SessionRecord
 from mockint.domain.session import DURATION_STEP_MIN, SessionConfig
@@ -234,7 +234,7 @@ async def list_session_events(
     except SessionNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session not found") from exc
     # Unknown event types stay in the log for newer readers but are not part of the contract.
-    return [e for e in events if not isinstance(e, UnknownEvent)]
+    return [e for e in events if not isinstance(e, (UnknownEvent, TelemetryEvent))]
 
 
 @router.get(

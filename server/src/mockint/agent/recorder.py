@@ -28,15 +28,17 @@ from mockint.domain.events import (
     ContinuationKind,
     ErrorEvent,
     ErrorPayload,
+    InterviewClosingPayload,
     MetricsEvent,
     MetricsPayload,
+    RecordedEvent,
     SessionEndedEvent,
     SessionEndedPayload,
-    SessionEvent,
     SessionStartedEvent,
     SessionStartedPayload,
     StageChangedEvent,
     StageChangedPayload,
+    TelemetryEvent,
     UserRequestEvent,
     UserRequestPayload,
     UserTurnEvent,
@@ -106,7 +108,7 @@ class SessionRecorder:
         self._pending: list[Segment] = []
         self._last_user_seq: int | None = None
         self._last_user: UserMessage | None = None
-        self._queue: asyncio.Queue[tuple[SessionEvent, tuple[str, bytes] | None] | None] = (
+        self._queue: asyncio.Queue[tuple[RecordedEvent, tuple[str, bytes] | None] | None] = (
             asyncio.Queue()
         )
         self._writer: asyncio.Task[None] | None = None
@@ -233,6 +235,14 @@ class SessionRecorder:
         if not self._closed:
             self._emit(UserRequestEvent(**self._envelope(), payload=UserRequestPayload(kind=kind)))
 
+    def on_closing(
+        self, trigger: Literal["farewell_reply", "reply_interrupted", "proactive"]
+    ) -> None:
+        if not self._closed:
+            self._emit(
+                TelemetryEvent(**self._envelope(), payload=InterviewClosingPayload(trigger=trigger))
+            )
+
     def on_connection(self, state: Literal["disconnected", "reconnected"]) -> None:
         if not self._closed:
             self._emit(ConnectionEvent(**self._envelope(), payload=ConnectionPayload(state=state)))
@@ -262,7 +272,7 @@ class SessionRecorder:
             "offset_ms": self._offset_ms(self._wall()),
         }
 
-    def _emit(self, event: SessionEvent, blob: tuple[str, bytes] | None = None) -> None:
+    def _emit(self, event: RecordedEvent, blob: tuple[str, bytes] | None = None) -> None:
         self._queue.put_nowait((event, blob))
 
     def _emit_user_turn(

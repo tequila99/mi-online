@@ -89,3 +89,12 @@ async def test_only_the_candidate_may_command(h: Harness) -> None:
 async def test_end_runs_the_shutdown_once_per_call(h: Harness) -> None:
     assert await h.controls.end("candidate") == "ok"
     assert h.ended == 1
+
+
+async def test_repeat_after_closing_is_ignored(h: Harness) -> None:
+    h.controls._can_reply = lambda: False
+    assert await h.controls.request("candidate", '{"kind": "repeat"}') == "ok"
+    assert h.replies == []
+    await h.recorder.close("timer")
+    events = await JsonlSessionEventLog(h.tmp_path / "sessions").read(SESSION)
+    assert not any(isinstance(e, UserRequestEvent) for e in events)

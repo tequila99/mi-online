@@ -1,7 +1,7 @@
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from mockint.domain.events import SessionEvent, StoredEvent
+from mockint.domain.events import RecordedEvent, StoredEvent
 
 
 @runtime_checkable
@@ -11,7 +11,7 @@ class SessionEventLog(Protocol):
     Exactly one writer per session (the recorder); readers may be many.
     """
 
-    async def append(self, event: SessionEvent) -> None:
+    async def append(self, event: RecordedEvent) -> None:
         """Raise ``ValueError`` if ``event.seq`` is not greater than the last stored seq."""
         ...
 

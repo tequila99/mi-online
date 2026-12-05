@@ -23,6 +23,7 @@ from mockint.domain.events import (
     SessionStartedEvent,
     StageChangedEvent,
     StoredEvent,
+    TelemetryEvent,
     UnknownEvent,
     UserRequestEvent,
     UserTurnEvent,
@@ -204,7 +205,7 @@ def build_diagnostics(
         )
         if config is not None
         else None,
-        events=[_event(e) for e in ordered],
+        events=[_event(e) for e in ordered if not isinstance(e, TelemetryEvent)],
         transcript=transcript,
     )
 

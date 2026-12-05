@@ -265,7 +265,13 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     def on_hint(state: HintState, answer: str | None) -> None:
         hint_updates.put_nowait((state, answer))
 
+    timer_end_notified = False
+
     async def notify_timer_end() -> None:
+        nonlocal timer_end_notified
+        if timer_end_notified:
+            return
+        timer_end_notified = True
         try:
             async with asyncio.timeout(2):
                 await ctx.room.local_participant.publish_data(
@@ -282,6 +288,26 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
             recorder.refine_user_turn(corrected, cutoff)
             message.content = [" ".join(s.transcript.text for s in corrected)]
 
+    ending: asyncio.Task[None] | None = None
+
+    async def end_session(reason: EndReason) -> None:
+        nonlocal ending
+
+        async def run() -> None:
+            try:
+                await stt_.pending.wait_idle(3.0)
+                await binding.drain()
+                recorder.refine_user_turn(stt_.commit_turn(None), None)
+                await recorder.close(reason)
+                if reason == "timer":
+                    await notify_timer_end()
+            finally:
+                session.shutdown()
+
+        if ending is None:
+            ending = asyncio.create_task(run(), name="interview-finish")
+        await asyncio.shield(ending)
+
     agent = InterviewerAgent(
         director,
         recorder,
@@ -292,6 +318,10 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         refine_transcript=refine_transcript,
         on_timer_end=notify_timer_end,
         tts_start_buffer_s=settings.tts_start_buffer_s,
+        finish_session=lambda: end_session("timer"),
+        farewell_grace_s=settings.farewell_grace_s,
+        farewell_max_wait_s=settings.farewell_max_wait_s,
+        wrap_up_idle_s=settings.wrap_up_idle_s,
     )
 
     async def stop_timer() -> None:
@@ -299,11 +329,6 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         agent.close_hints()
 
     ctx.add_shutdown_callback(stop_timer)
-
-    async def end_session(reason: EndReason) -> None:
-        await binding.drain()
-        await recorder.close(reason)
-        session.shutdown()
 
     async def end_after_grace() -> None:
         """The candidate did not come back within the reconnect window (plan S7)."""
@@ -313,6 +338,8 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         await end_session("user")
 
     async def welcome_back() -> None:
+        if agent.closing or ending is not None:
+            return
         session.generate_reply(
             instructions="The candidate lost the connection and is back. Welcome them back in "
             "one short sentence and repeat your last question."
@@ -335,6 +362,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         reply=lambda note: session.generate_reply(instructions=note),
         end=end_on_request,
         dialogue=lambda: dialogue_turns(agent.chat_ctx),
+        can_reply=lambda: not agent.closing and ending is None,
     )
     register_controls(ctx.room.local_participant, controls)
 

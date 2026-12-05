@@ -286,3 +286,11 @@ async def test_the_first_sentence_is_spoken_before_the_reply_is_complete() -> No
     finally:
         await stream.aclose()
         await provider.aclose()
+
+
+def test_closing_formula_does_not_leave_goodbye_as_a_separate_piece() -> None:
+    from mockint.application.interviewer import CLOSING_PHRASE
+
+    pieces, rest = take_pieces(CLOSING_PHRASE + " ", first=True)
+    assert pieces == [CLOSING_PHRASE + " "]
+    assert rest == ""

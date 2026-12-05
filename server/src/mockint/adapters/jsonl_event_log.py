@@ -6,9 +6,9 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from mockint.domain.events import SessionEvent, StoredEvent, parse_event
+from mockint.domain.events import RecordedEvent, StoredEvent, parse_event
 
-_adapter: TypeAdapter[SessionEvent] = TypeAdapter(SessionEvent)
+_adapter: TypeAdapter[RecordedEvent] = TypeAdapter(RecordedEvent)
 
 
 class JsonlSessionEventLog:
@@ -28,7 +28,7 @@ class JsonlSessionEventLog:
     def path(self, session_id: UUID) -> Path:
         return self._root / str(session_id) / "events.jsonl"
 
-    async def append(self, event: SessionEvent) -> None:
+    async def append(self, event: RecordedEvent) -> None:
         lock = self._locks.setdefault(event.session_id, asyncio.Lock())
         async with lock:
             last = await self.max_seq(event.session_id)

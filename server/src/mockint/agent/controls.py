@@ -34,6 +34,7 @@ class SessionControls:
         recorder: SessionRecorder,
         reply: Callable[[str], object],
         end: Callable[[], Awaitable[None]],
+        can_reply: Callable[[], bool] = lambda: True,
         dialogue: Callable[[], Sequence[DialogueTurn]] | None = None,
     ) -> None:
         self._candidate = candidate_identity
@@ -42,6 +43,7 @@ class SessionControls:
         self._reply = reply
         self._end = end
         self._dialogue = dialogue
+        self._can_reply = can_reply
 
     def _check_caller(self, caller_identity: str) -> None:
         if caller_identity != self._candidate:
@@ -54,6 +56,8 @@ class SessionControls:
             kind: RequestKind = _RequestPayload.model_validate_json(payload).kind
         except ValidationError as exc:
             raise ControlError("unknown request") from exc
+        if not self._can_reply():
+            return "ok"
         self._recorder.on_user_request(kind)
         dialogue = self._dialogue() if self._dialogue is not None else ()
         self._reply(self._director.request_note(kind, dialogue=dialogue))

@@ -1,9 +1,20 @@
 """System prompt assembly (plan S4): role + stage + candidate profile + scope + CEFR style."""
 
 import json
+import re
 
 from mockint.domain.cv import CVProfile
 from mockint.domain.session import InterviewMode, InterviewStage, SessionConfig, TechLevel
+
+CLOSING_PHRASE = "Thanks for your time, this interview is finished, goodbye."
+
+
+def is_farewell(text: str) -> bool:
+    """Recognise the closing formula, including the historical two-sentence version."""
+    words = re.findall(r"[a-z]+", text.casefold())
+    closing = ["thanks", "for", "your", "time", "this", "interview", "is", "finished", "goodbye"]
+    return words[-len(closing) :] == closing
+
 
 ROLE = (
     "You are a friendly but professional interviewer at a software "
@@ -45,8 +56,8 @@ STAGE_GUIDE: dict[InterviewStage, str] = {
         "remains, ask the candidate to repeat, then wait. Otherwise every reply in this stage "
         "must close the interview now. If the last message is a question or unfinished answer, "
         "first answer or acknowledge it in one short sentence consistent with the fictional "
-        "interview context. End your reply with: Thanks for your time, this interview is "
-        "finished. Goodbye. Do not promise anyone will contact them or send feedback."
+        f"interview context. End your reply with: {CLOSING_PHRASE} "
+        "Do not promise anyone will contact them or send feedback."
     ),
 }
 

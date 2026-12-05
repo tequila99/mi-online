@@ -180,6 +180,7 @@ class RecorderBinding:
         reason = _CLOSE_REASONS.get(ev.reason, "disconnect")
 
         async def step() -> None:
+            await self._pending.wait_idle(SEGMENT_WAIT_S)
             if self._refine_turn is not None:
                 corrected = self._refine_turn(None)
                 self._recorder.refine_user_turn(corrected, None)

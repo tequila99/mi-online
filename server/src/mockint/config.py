@@ -103,6 +103,10 @@ class Settings(BaseSettings):
     evaluator_language_effort: Literal["low", "medium", "high"] = "medium"
     evaluator_technical_model: str = "openai/gpt-oss-20b"
     # Session resilience (plan S7).
+    farewell_grace_s: float = Field(default=3.0, ge=0)
+    farewell_max_wait_s: float = Field(default=8.0, gt=0)
+    wrap_up_idle_s: float = Field(default=15.0, gt=0)
+
     reconnect_window_s: float = 300.0  # how long a dropped candidate may come back
     session_stale_s: float = 900.0  # an "active" session silent this long lost its agent
     reap_interval_s: float = 60.0

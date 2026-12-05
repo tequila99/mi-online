@@ -189,7 +189,20 @@ SessionEvent = Annotated[
 """Public contract: known event types only, so OpenAPI gets a discriminator mapping
 and TypeScript can narrow on ``type``."""
 
-StoredEvent = SessionEvent | UnknownEvent
+
+class InterviewClosingPayload(TolerantModel):
+    trigger: Literal["farewell_reply", "reply_interrupted", "proactive"]
+
+
+class TelemetryEvent(_EventEnvelope):
+    """Internal diagnostics, deliberately outside the public SessionEvent contract."""
+
+    type: Literal["interview_closing"] = "interview_closing"
+    payload: InterviewClosingPayload
+
+
+RecordedEvent = SessionEvent | TelemetryEvent
+StoredEvent = RecordedEvent | UnknownEvent
 """What a storage reader may get back: a known event or a raw unknown one."""
 
 _session_event_adapter: TypeAdapter[SessionEvent] = TypeAdapter(SessionEvent)
@@ -207,5 +220,7 @@ def parse_event(raw: str | bytes | dict[str, Any]) -> StoredEvent:
         return _session_event_adapter.validate_python(data)
     except ValidationError as exc:
         if any(err["type"] == "union_tag_invalid" for err in exc.errors()):
+            if data.get("type") == "interview_closing":
+                return TelemetryEvent.model_validate(data)
             return UnknownEvent.model_validate(data)
         raise
