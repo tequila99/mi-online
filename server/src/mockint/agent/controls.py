@@ -82,7 +82,8 @@ class SessionControls:
         except ValidationError as exc:
             raise ControlError("unknown request") from exc
         if not self._can_reply():
-            return "ok"
+            # Before the greeting or while closing: let the client say nobody is listening.
+            raise ControlError("the interviewer cannot reply now")
         self._recorder.on_user_request(kind)
         dialogue = self._dialogue() if self._dialogue is not None else ()
         self._reply(self._director.request_note(kind, dialogue=dialogue))
@@ -92,7 +93,8 @@ class SessionControls:
         """Best-effort diagnostics: invalid or excessive samples are silently discarded."""
         self._check_caller(caller_identity)
         now = self._clock()
-        if self._stats_count >= 200 or now - self._last_stats < 5 or len(payload) > 2048:
+        # The client sends every 5 s; leave slack for RPC jitter so a window is not dropped.
+        if self._stats_count >= 200 or now - self._last_stats < 4 or len(payload) > 2048:
             return "ok"
         try:
             stats = _StatsPayload.model_validate_json(payload)

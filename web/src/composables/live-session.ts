@@ -154,16 +154,28 @@ export function useLiveSession(sessionId: () => string) {
           'mockint.ready_info': JSON.stringify({ audio: 'running', mic: micEnabled.value ? 'enabled' : 'denied' }),
         })
       } catch {
-        if (room.value === current) supportsHandshake = false
+        // Let the next playback/audio event retry instead of waiting out the server timeout.
+        if (room.value === current) readySent = false
+        return
       }
     }
     if (!isCurrentRoom(current)) return
+    startClock()
+  }
+
+  function startClock(): void {
     // Keep the first start across reconnects, and restore the interval for each new room.
     startedAt ??= Date.now()
     registerInterval(() => {
       elapsedS.value = Math.floor((Date.now() - (startedAt ?? Date.now())) / 1000)
     }, 1000)
   }
+
+  // The server greets after readiness or its own timeout: the first agent speech starts the
+  // clock even if this client never managed to signal readiness.
+  watch(hasAgentSpoken, (spoken) => {
+    if (spoken && phase.value === 'live') startClock()
+  })
 
   function agentParticipant(): RemoteParticipant | undefined {
     return [...(room.value?.remoteParticipants.values() ?? [])].find(
@@ -283,6 +295,8 @@ export function useLiveSession(sessionId: () => string) {
     if (!meterContext) {
       try {
         meterContext = new AudioContext()
+        // A suspended context may start running later without a playback event: retry readiness.
+        meterContext.addEventListener('statechange', () => void markReady())
         void meterContext.resume().catch(() => undefined)
       } catch { /* Audio analysis is optional on unsupported browsers. */ }
     }

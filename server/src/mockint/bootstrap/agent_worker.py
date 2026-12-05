@@ -331,6 +331,8 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         refine_transcript=refine_transcript,
         on_timer_end=notify_timer_end,
         tts_start_buffer_s=settings.tts_start_buffer_s,
+        # "timer" means a regular finish: either time ran out or the farewell was said, which
+        # only happens in WRAP_UP. Reports rely on it (completed session, reached_wrap_up).
         finish_session=lambda: end_session("timer"),
         farewell_grace_s=settings.farewell_grace_s,
         farewell_max_wait_s=settings.farewell_max_wait_s,

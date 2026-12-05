@@ -91,9 +91,10 @@ async def test_end_runs_the_shutdown_once_per_call(h: Harness) -> None:
     assert h.ended == 1
 
 
-async def test_repeat_after_closing_is_ignored(h: Harness) -> None:
+async def test_repeat_after_closing_is_refused(h: Harness) -> None:
     h.controls._can_reply = lambda: False
-    assert await h.controls.request("candidate", '{"kind": "repeat"}') == "ok"
+    with pytest.raises(ControlError, match="cannot reply"):
+        await h.controls.request("candidate", '{"kind": "repeat"}')
     assert h.replies == []
     await h.recorder.close("timer")
     events = await JsonlSessionEventLog(h.tmp_path / "sessions").read(SESSION)
@@ -128,7 +129,7 @@ async def test_stats_validate_limit_and_record_only_candidate_windows(h: Harness
     for payload in invalid:
         assert await h.controls.stats("candidate", payload) == "ok"
     assert await h.controls.stats("candidate", '{"packets_received":100,"jitter_ms":10}') == "ok"
-    now[0] = 4.99
+    now[0] = 3.99
     assert await h.controls.stats("candidate", '{"jitter_ms":99}') == "ok"
     for index in range(1, 202):
         now[0] = index * 5

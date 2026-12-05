@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from livekit import rtc
 from livekit.plugins import openai
 from pydantic import SecretStr
 
@@ -102,7 +103,8 @@ async def test_ready_precedes_clock_audio_and_greeting(
             raise
         assert trace == ["audio:False"]
         data = MagicMock(caller_identity="candidate", payload='{"kind":"repeat"}')
-        assert await rpcs["request"](data) == "ok"
+        with pytest.raises(rtc.RpcError, match="cannot reply"):
+            await rpcs["request"](data)
         recorder.on_user_request.assert_not_called()
         ready.set()
         await task
