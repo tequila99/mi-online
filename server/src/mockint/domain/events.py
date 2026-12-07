@@ -189,7 +189,87 @@ SessionEvent = Annotated[
 """Public contract: known event types only, so OpenAPI gets a discriminator mapping
 and TypeScript can narrow on ``type``."""
 
-StoredEvent = SessionEvent | UnknownEvent
+
+class InterviewClosingPayload(TolerantModel):
+    trigger: Literal["farewell_reply", "reply_interrupted", "proactive"]
+
+
+class TelemetryEvent(_EventEnvelope):
+    """Internal diagnostics, deliberately outside the public SessionEvent contract."""
+
+    type: str
+    payload: TolerantModel
+
+
+class InterviewClosingEvent(TelemetryEvent):
+    type: Literal["interview_closing"] = "interview_closing"
+    payload: InterviewClosingPayload
+
+
+class ClientReadyPayload(TolerantModel):
+    waited_ms: int = Field(ge=0)
+    outcome: Literal["ready", "timeout", "legacy_client", "gone"]
+    audio: Literal["running", "suspended", "closed", "unknown"] | None = None
+    mic: Literal["enabled", "denied", "unknown"] | None = None
+
+
+class ClientReadyEvent(TelemetryEvent):
+    type: Literal["client_ready"] = "client_ready"
+    payload: ClientReadyPayload
+
+
+class TTSReplyPayload(TolerantModel):
+    chunks: int = Field(ge=0)
+    chars: int = Field(ge=0)
+    audio_ms: float = Field(ge=0, allow_inf_nan=False)
+    first_audio_ms_max: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    total_ms_max: float = Field(ge=0, allow_inf_nan=False)
+    interrupted: bool = False
+
+
+class TTSReplyEvent(TelemetryEvent):
+    type: Literal["tts_reply"] = "tts_reply"
+    payload: TTSReplyPayload
+
+
+class InterruptionPayload(TolerantModel):
+    resumed: bool
+
+
+class InterruptionEvent(TelemetryEvent):
+    type: Literal["interruption"] = "interruption"
+    payload: InterruptionPayload
+
+
+class PlaybackStatsPayload(TolerantModel):
+    packets_received: int | None = Field(default=None, ge=0)
+    packets_lost: int | None = Field(default=None, ge=0)
+    jitter_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    jitter_buffer_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    samples_received: int | None = Field(default=None, ge=0)
+    concealed_samples: int | None = Field(default=None, ge=0)
+    concealment_events: int | None = Field(default=None, ge=0)
+    inserted_samples: int | None = Field(default=None, ge=0)
+    removed_samples: int | None = Field(default=None, ge=0)
+    rtt_ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    audio_context: Literal["running", "suspended", "closed", "interrupted", "unknown"] | None = None
+    can_playback: bool | None = None
+
+
+class PlaybackStatsEvent(TelemetryEvent):
+    type: Literal["playback_stats"] = "playback_stats"
+    payload: PlaybackStatsPayload
+
+
+RecordedEvent = (
+    SessionEvent
+    | InterviewClosingEvent
+    | ClientReadyEvent
+    | TTSReplyEvent
+    | InterruptionEvent
+    | PlaybackStatsEvent
+)
+StoredEvent = RecordedEvent | UnknownEvent
 """What a storage reader may get back: a known event or a raw unknown one."""
 
 _session_event_adapter: TypeAdapter[SessionEvent] = TypeAdapter(SessionEvent)
@@ -207,5 +287,15 @@ def parse_event(raw: str | bytes | dict[str, Any]) -> StoredEvent:
         return _session_event_adapter.validate_python(data)
     except ValidationError as exc:
         if any(err["type"] == "union_tag_invalid" for err in exc.errors()):
+            if data.get("type") == "interview_closing":
+                return InterviewClosingEvent.model_validate(data)
+            if data.get("type") == "client_ready":
+                return ClientReadyEvent.model_validate(data)
+            if data.get("type") == "tts_reply":
+                return TTSReplyEvent.model_validate(data)
+            if data.get("type") == "interruption":
+                return InterruptionEvent.model_validate(data)
+            if data.get("type") == "playback_stats":
+                return PlaybackStatsEvent.model_validate(data)
             return UnknownEvent.model_validate(data)
         raise

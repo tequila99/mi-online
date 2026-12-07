@@ -7,6 +7,7 @@ only enumerated fields and the number of topics are exported.
 """
 
 from datetime import UTC, datetime
+from math import ceil
 from typing import Literal
 from uuid import UUID
 
@@ -15,14 +16,20 @@ from pydantic import AwareDatetime
 from mockint.domain.common import StrictModel
 from mockint.domain.events import (
     AgentTurnEvent,
+    ClientReadyEvent,
     ConnectionEvent,
     ContinuationKind,
     ErrorEvent,
+    InterruptionEvent,
+    InterviewClosingEvent,
     MetricsEvent,
+    PlaybackStatsEvent,
     SessionEndedEvent,
     SessionStartedEvent,
     StageChangedEvent,
     StoredEvent,
+    TelemetryEvent,
+    TTSReplyEvent,
     UnknownEvent,
     UserRequestEvent,
     UserTurnEvent,
@@ -30,7 +37,7 @@ from mockint.domain.events import (
 from mockint.domain.records import ReportStatus, SessionRecord
 from mockint.ports import ReportRepository, SessionEventLog
 
-DIAGNOSTICS_VERSION = 1
+DIAGNOSTICS_VERSION = 2
 
 LogStatus = Literal["complete", "incomplete", "empty", "unreadable"]
 
@@ -84,6 +91,148 @@ class DiagnosticConfig(StrictModel):
     scope_size: int
 
 
+class PlaybackReady(StrictModel):
+    waited_ms: int
+    outcome: Literal["ready", "timeout", "legacy_client", "gone"]
+    audio: Literal["running", "suspended", "closed", "unknown"] | None = None
+    mic: Literal["enabled", "denied", "unknown"] | None = None
+
+
+class PlaybackClosing(StrictModel):
+    offset_ms: int
+    trigger: Literal["farewell_reply", "reply_interrupted", "proactive"]
+
+
+class PlaybackTTS(StrictModel):
+    replies: int
+    first_audio_ms_p50: float | None = None
+    first_audio_ms_p95: float | None = None
+    audio_ms: float
+    interrupted: int
+
+
+class PlaybackInterruptions(StrictModel):
+    count: int
+    resumed: int
+
+
+class PlaybackClient(StrictModel):
+    windows: int
+    packet_loss_pct: float | None = None
+    jitter_ms_max: float | None = None
+    concealed_pct: float | None = None
+    audio_context_not_running: int
+    cannot_playback: int
+
+
+class PlaybackWindow(StrictModel):
+    offset_ms: int
+    packets_received: int | None = None
+    packets_lost: int | None = None
+    jitter_ms: float | None = None
+    jitter_buffer_ms: float | None = None
+    samples_received: int | None = None
+    concealed_samples: int | None = None
+    concealment_events: int | None = None
+    inserted_samples: int | None = None
+    removed_samples: int | None = None
+    rtt_ms: float | None = None
+    audio_context: Literal["running", "suspended", "closed", "interrupted", "unknown"] | None = None
+    can_playback: bool | None = None
+
+
+class PlaybackSummary(StrictModel):
+    ready: PlaybackReady | None = None
+    closing: PlaybackClosing | None = None
+    tts: PlaybackTTS
+    interruptions: PlaybackInterruptions
+    client: PlaybackClient
+    windows: list[PlaybackWindow] | None = None
+
+
+def _percentile(values: list[float], percentile: float) -> float | None:
+    # Nearest rank: also defined for a single reply, without inventing measurements.
+    return sorted(values)[ceil(len(values) * percentile) - 1] if values else None
+
+
+def _playback(ordered: list[StoredEvent], include_windows: bool) -> PlaybackSummary | None:
+    if not any(isinstance(e, TelemetryEvent) for e in ordered):
+        return None
+    ready = next((e.payload for e in ordered if isinstance(e, ClientReadyEvent)), None)
+    closing = next((e for e in ordered if isinstance(e, InterviewClosingEvent)), None)
+    tts = [e.payload for e in ordered if isinstance(e, TTSReplyEvent)]
+    first = [p.first_audio_ms_max for p in tts if p.first_audio_ms_max is not None]
+    interruptions = [e.payload for e in ordered if isinstance(e, InterruptionEvent)]
+    windows = [e for e in ordered if isinstance(e, PlaybackStatsEvent)][:200]
+    # Missing counters are not zero: use only windows with both numerator and denominator.
+    packets = [
+        e.payload
+        for e in windows
+        if e.payload.packets_received is not None and e.payload.packets_lost is not None
+    ]
+    received = sum(p.packets_received or 0 for p in packets)
+    lost = sum(p.packets_lost or 0 for p in packets)
+    samples = [
+        e.payload
+        for e in windows
+        if e.payload.samples_received is not None and e.payload.concealed_samples is not None
+    ]
+    total_samples = sum(p.samples_received or 0 for p in samples)
+    concealed = sum(p.concealed_samples or 0 for p in samples)
+    jitter = [e.payload.jitter_ms for e in windows if e.payload.jitter_ms is not None]
+    return PlaybackSummary(
+        ready=PlaybackReady(
+            waited_ms=ready.waited_ms, outcome=ready.outcome, audio=ready.audio, mic=ready.mic
+        )
+        if ready
+        else None,
+        closing=PlaybackClosing(offset_ms=closing.offset_ms, trigger=closing.payload.trigger)
+        if closing
+        else None,
+        tts=PlaybackTTS(
+            replies=len(tts),
+            first_audio_ms_p50=_percentile(first, 0.5),
+            first_audio_ms_p95=_percentile(first, 0.95),
+            audio_ms=sum(p.audio_ms for p in tts),
+            interrupted=sum(p.interrupted for p in tts),
+        ),
+        interruptions=PlaybackInterruptions(
+            count=len(interruptions), resumed=sum(p.resumed for p in interruptions)
+        ),
+        client=PlaybackClient(
+            windows=len(windows),
+            packet_loss_pct=100 * lost / (received + lost) if received + lost else None,
+            jitter_ms_max=max(jitter) if jitter else None,
+            concealed_pct=100 * concealed / total_samples if total_samples else None,
+            audio_context_not_running=sum(
+                e.payload.audio_context is not None and e.payload.audio_context != "running"
+                for e in windows
+            ),
+            cannot_playback=sum(e.payload.can_playback is False for e in windows),
+        ),
+        windows=[
+            PlaybackWindow(
+                offset_ms=e.offset_ms,
+                packets_received=e.payload.packets_received,
+                packets_lost=e.payload.packets_lost,
+                jitter_ms=e.payload.jitter_ms,
+                jitter_buffer_ms=e.payload.jitter_buffer_ms,
+                samples_received=e.payload.samples_received,
+                concealed_samples=e.payload.concealed_samples,
+                concealment_events=e.payload.concealment_events,
+                inserted_samples=e.payload.inserted_samples,
+                removed_samples=e.payload.removed_samples,
+                rtt_ms=e.payload.rtt_ms,
+                audio_context=e.payload.audio_context,
+                can_playback=e.payload.can_playback,
+            )
+            for e in windows
+        ]
+        if include_windows
+        else None,
+    )
+
+
 class SessionDiagnostics(StrictModel):
     version: int = DIAGNOSTICS_VERSION
     session_id: UUID
@@ -95,6 +244,7 @@ class SessionDiagnostics(StrictModel):
     config: DiagnosticConfig | None = None
     events: list[DiagnosticEvent]
     transcript: list[DiagnosticTurn] | None = None
+    playback: PlaybackSummary | None = None
 
 
 def _event(event: StoredEvent) -> DiagnosticEvent:
@@ -163,6 +313,7 @@ def build_diagnostics(
     report_status: ReportStatus | None,
     *,
     include_transcript: bool,
+    include_playback_windows: bool = False,
 ) -> SessionDiagnostics:
     """``events is None`` means the log could not be read."""
     ordered = sorted(events or [], key=lambda e: e.seq)
@@ -204,8 +355,9 @@ def build_diagnostics(
         )
         if config is not None
         else None,
-        events=[_event(e) for e in ordered],
+        events=[_event(e) for e in ordered if not isinstance(e, TelemetryEvent)],
         transcript=transcript,
+        playback=_playback(ordered, include_playback_windows),
     )
 
 
@@ -215,6 +367,7 @@ async def load_diagnostics(
     reports: ReportRepository,
     *,
     include_transcript: bool,
+    include_playback_windows: bool = False,
 ) -> SessionDiagnostics:
     """Read the log and report status of any user's session; an unreadable log is reported."""
     try:
@@ -223,5 +376,9 @@ async def load_diagnostics(
         stored = None
     report = await reports.get(session.user_id, session.id)
     return build_diagnostics(
-        session, stored, report.status if report else None, include_transcript=include_transcript
+        session,
+        stored,
+        report.status if report else None,
+        include_transcript=include_transcript,
+        include_playback_windows=include_playback_windows,
     )

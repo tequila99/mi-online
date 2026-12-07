@@ -290,3 +290,32 @@ async def test_refining_old_turn_preserves_newer_pending_audio(
     await recorder.close("user")
     turns = [e for e in await _events(tmp_path) if isinstance(e, UserTurnEvent)]
     assert [e.payload.text for e in turns] == ["old corrected", "new answer"]
+
+
+async def test_internal_playback_events_roundtrip_and_stop_after_close(
+    tmp_path: Path, recorder: SessionRecorder
+) -> None:
+    from mockint.domain.events import InterruptionEvent, TTSReplyEvent, TTSReplyPayload
+
+    stats = TTSReplyPayload(
+        chunks=2,
+        chars=90,
+        audio_ms=2000,
+        first_audio_ms_max=250,
+        total_ms_max=500,
+        interrupted=True,
+    )
+    await recorder.start()
+    recorder.on_agent_message(AgentMessage(text="Hello", interrupted=True))
+    recorder.on_tts_reply(stats)
+    recorder.on_interruption(True)
+    recorder.on_interruption(False)
+    await recorder.close("timer")
+    recorder.on_tts_reply(stats)
+    recorder.on_interruption(True)
+    events = await _events(tmp_path)
+    tts = [e for e in events if isinstance(e, TTSReplyEvent)]
+    assert len(tts) == 1
+    assert tts[0].payload == stats
+    assert [e.payload.resumed for e in events if isinstance(e, InterruptionEvent)] == [True, False]
+    assert [e.seq for e in events] == list(range(len(events)))

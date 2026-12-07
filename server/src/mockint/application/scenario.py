@@ -84,6 +84,10 @@ class StageMachine:
     def is_over(self) -> bool:
         return self._t0 is not None and self.elapsed_s >= self.duration_s
 
+    @property
+    def started(self) -> bool:
+        return self._t0 is not None
+
     def start(self) -> StageChange:
         self._t0 = self._clock()
         self._stage = STAGE_ORDER[0]

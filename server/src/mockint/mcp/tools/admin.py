@@ -131,12 +131,18 @@ def register_admin(server: MCPServer[None], reader: Reader, admin: AdminService)
 
     @tool
     async def admin_get_diagnostics(
-        interview_id: UUID, include_text: bool = False
+        interview_id: UUID, include_text: bool = False, include_windows: bool = False
     ) -> AdminDiagnostics:
-        """Read interview diagnostics: events, latencies and errors. Spoken text is included
-        only with include_text."""
+        """Read interview diagnostics: events, latencies, errors and playback telemetry.
+        Spoken text is included only with include_text; client playback windows only with
+        include_windows."""
         session = await owned_interview(interview_id)
-        return retype(AdminDiagnostics, await admin.diagnostics(session, include_text=include_text))
+        return retype(
+            AdminDiagnostics,
+            await admin.diagnostics(
+                session, include_text=include_text, include_playback_windows=include_windows
+            ),
+        )
 
     @tool
     async def admin_list_tiers() -> AdminTiers:

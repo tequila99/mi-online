@@ -159,3 +159,16 @@ async def test_binding_refines_pending_audio_before_closing() -> None:
     await binding.drain()
     assert cutoffs == [None]
     assert [kind for kind, _ in recorder.calls] == ["refine", "close"]
+
+
+async def test_false_interruption_keeps_event_order() -> None:
+    from livekit.agents.voice.events import AgentFalseInterruptionEvent
+
+    session, recorder, _, binding = _bind()
+    recorder.on_interruption = lambda resumed: recorder.calls.append(("interruption", resumed))  # type: ignore[attr-defined]
+    session.emit("conversation_item_added", _item("assistant", "Hi"))
+    session.emit("agent_false_interruption", AgentFalseInterruptionEvent(resumed=True))
+    session.emit("agent_false_interruption", AgentFalseInterruptionEvent(resumed=False))
+    await binding.drain()
+    assert [kind for kind, _ in recorder.calls] == ["agent", "interruption", "interruption"]
+    assert recorder.calls[1:] == [("interruption", True), ("interruption", False)]

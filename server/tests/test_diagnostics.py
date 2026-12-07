@@ -111,7 +111,8 @@ async def test_admin_downloads_any_interview_and_others_are_refused(
         f'attachment; filename="diagnostics-{session_id}.json"'
     )
     body = response.json()
-    assert body["version"] == 1
+    assert body["version"] == 2
+    assert body["playback"] is None
     assert body["session_id"] == str(session_id)
     assert body["log_status"] == "complete"
     assert body["transcript"] is None
@@ -200,3 +201,125 @@ async def test_shared_key_open_mode_and_empty_list_grant_nothing(
     )
     local = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=open_app), base_url=ORIGIN)
     assert (await local.get(url)).status_code == 403
+
+
+async def test_playback_summary_windows_and_public_events_are_separate(
+    engine: AsyncEngine, tmp_path: Path, mails: list[dict[str, Any]]
+) -> None:
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from mockint.application.diagnostics import load_diagnostics
+    from mockint.domain.events import parse_event
+    from mockint.mcp.dto_admin import AdminDiagnostics, retype
+
+    app = _app(engine, tmp_path, admins="admin@example.com")
+    admin, owner = await _sign_in(app, mails, "admin@example.com")
+    user, _ = await _sign_in(app, mails, "user@example.com")
+    session_id = await _seed(app, owner)
+    log = app.state.services.events
+    entries: list[tuple[str, dict[str, Any]]] = [
+        ("client_ready", {"waited_ms": 1234, "outcome": "ready", "audio": "running"}),
+        ("interview_closing", {"trigger": "proactive"}),
+        (
+            "tts_reply",
+            {
+                "chunks": 2,
+                "chars": 100,
+                "audio_ms": 3000,
+                "first_audio_ms_max": 200,
+                "total_ms_max": 500,
+                "interrupted": True,
+            },
+        ),
+        (
+            "tts_reply",
+            {
+                "chunks": 1,
+                "chars": 40,
+                "audio_ms": 1000,
+                "first_audio_ms_max": 400,
+                "total_ms_max": 600,
+            },
+        ),
+        ("interruption", {"resumed": True}),
+        ("interruption", {"resumed": False}),
+        (
+            "playback_stats",
+            {
+                "packets_received": 90,
+                "packets_lost": 10,
+                "samples_received": 1000,
+                "concealed_samples": 50,
+                "jitter_ms": 20,
+                "audio_context": "suspended",
+                "can_playback": False,
+                "secret": "must never escape",
+            },
+        ),
+        (
+            "playback_stats",
+            {
+                "packets_received": 10,
+                "packets_lost": 0,
+                "samples_received": 1000,
+                "concealed_samples": 0,
+                "jitter_ms": 5,
+            },
+        ),
+        ("playback_stats", {}),
+    ]
+    for seq, (kind, payload) in enumerate(entries, start=10):
+        await log.append(
+            parse_event(
+                {
+                    "id": str(uuid4()),
+                    "session_id": str(session_id),
+                    "seq": seq,
+                    "ts": datetime.now(UTC).isoformat(),
+                    "offset_ms": seq * 100,
+                    "type": kind,
+                    "payload": payload,
+                }
+            )
+        )
+    url = f"/api/sessions/{session_id}/diagnostics"
+    try:
+        body = (await admin.get(url)).json()
+        playback = body["playback"]
+        assert body["version"] == 2
+        assert playback["ready"]["waited_ms"] == 1234
+        assert playback["closing"]["trigger"] == "proactive"
+        assert playback["tts"] == {
+            "replies": 2,
+            "first_audio_ms_p50": 200,
+            "first_audio_ms_p95": 400,
+            "audio_ms": 4000,
+            "interrupted": 1,
+        }
+        assert playback["interruptions"] == {"count": 2, "resumed": 1}
+        assert playback["client"]["packet_loss_pct"] == pytest.approx(100 / 11)
+        assert playback["client"]["concealed_pct"] == 2.5
+        assert playback["client"]["jitter_ms_max"] == 20
+        assert playback["client"]["audio_context_not_running"] == 1
+        assert playback["client"]["cannot_playback"] == 1
+        assert playback["windows"] is None
+        expanded = (await admin.get(url, params={"include_playback_windows": "true"})).json()
+        assert len(expanded["playback"]["windows"]) == 3
+        assert "secret" not in json.dumps(expanded)
+        assert not {kind for kind, _ in entries} & {e["type"] for e in body["events"]}
+        public = (await admin.get(f"/api/sessions/{session_id}/events")).json()
+        assert not {kind for kind, _ in entries} & {e["type"] for e in public}
+        assert (await user.get(url, params={"include_playback_windows": "true"})).status_code == 403
+        record = await app.state.services.sessions.get_any(session_id)
+        document = await load_diagnostics(
+            record,
+            log,
+            app.state.services.reports,
+            include_transcript=False,
+            include_playback_windows=True,
+        )
+        assert retype(AdminDiagnostics, document).playback == document.playback
+    finally:
+        await admin.aclose()
+        await user.aclose()

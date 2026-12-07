@@ -286,3 +286,89 @@ async def test_the_first_sentence_is_spoken_before_the_reply_is_complete() -> No
     finally:
         await stream.aclose()
         await provider.aclose()
+
+
+def test_closing_formula_does_not_leave_goodbye_as_a_separate_piece() -> None:
+    from mockint.application.interviewer import CLOSING_PHRASE
+
+    pieces, rest = take_pieces(CLOSING_PHRASE + " ", first=True)
+    assert pieces == [CLOSING_PHRASE + " "]
+    assert rest == ""
+
+
+async def test_reply_stats_aggregate_chunks_and_wait_for_playback_commit() -> None:
+    from livekit.agents import llm
+    from livekit.agents.voice.agent_activity import _SpeechHandleContextVar
+    from livekit.agents.voice.speech_handle import SpeechHandle
+
+    from mockint.domain.events import TTSReplyPayload
+
+    received: list[TTSReplyPayload] = []
+    client = httpx2.AsyncClient(
+        base_url="https://groq.test/",
+        transport=httpx2.MockTransport(lambda request: httpx2.Response(200, content=wav())),
+    )
+    provider = GroqTTS(client, model="orpheus", voice="daniel")
+    provider.on_reply_stats = received.append
+    try:
+        for committed, interrupted in [(False, False), (True, False), (True, True)]:
+            handle = SpeechHandle.create(allow_interruptions=True)
+            token = _SpeechHandleContextVar.set(handle)
+            try:
+                stream = provider.stream()
+            finally:
+                _SpeechHandleContextVar.reset(token)
+            stream.push_text("A" * 401)
+            stream.end_input()
+            _ = [e async for e in stream]
+            await stream.aclose()
+            before = len(received)
+            if committed:
+                handle._item_added([llm.ChatMessage(role="assistant", content=["A" * 401])])
+            if interrupted:
+                handle.interrupt()
+            handle._mark_done()
+            await asyncio.sleep(0)
+            assert len(received) == before + int(committed)
+            if committed:
+                stats = received[-1]
+                assert (stats.chunks, stats.chars, stats.audio_ms) == (3, 401, 3000)
+                assert stats.interrupted is interrupted
+                assert stats.first_audio_ms_max is not None
+                assert stats.total_ms_max >= stats.first_audio_ms_max >= 0
+    finally:
+        await provider.aclose()
+
+
+async def test_chunk_stats_include_partial_audio_on_cancellation() -> None:
+    from mockint.adapters.groq_tts import GroqSpeech, SpeechChunkStats
+
+    blocked = asyncio.Event()
+
+    async def parts() -> AsyncIterator[bytes]:
+        yield wav()[:4844]  # 100 ms of PCM after the header
+        blocked.set()
+        await asyncio.Event().wait()
+
+    client = httpx2.AsyncClient(
+        base_url="https://groq.test/",
+        transport=httpx2.MockTransport(lambda request: httpx2.Response(200, content=parts())),
+    )
+    stats: list[SpeechChunkStats] = []
+    stream = GroqSpeech(client, model="orpheus", voice="daniel").stream_chunk(
+        "Hello", on_stats=stats.append
+    )
+    try:
+        assert len(await anext(stream)) == 4800
+        task = asyncio.create_task(anext(stream))
+        await blocked.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(stats) == 1
+        assert stats[0].audio_ms == 100
+        assert stats[0].chars == 5
+        assert stats[0].first_audio_ms is not None
+    finally:
+        await stream.aclose()
+        await client.aclose()

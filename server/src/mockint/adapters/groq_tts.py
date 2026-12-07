@@ -6,7 +6,7 @@ import re
 import struct
 import time
 import wave
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 
 import httpx2
@@ -141,13 +141,26 @@ class WavStream:
         return data[:whole]
 
 
+@dataclass(frozen=True)
+class SpeechChunkStats:
+    chars: int
+    audio_ms: float
+    first_audio_ms: float | None
+    total_ms: float
+
+
 class GroqSpeech:
     def __init__(self, client: httpx2.AsyncClient, *, model: str, voice: str) -> None:
         self.client, self.model, self.voice = client, model, voice
 
     async def stream_chunk(
-        self, text: str, *, sample_rate: int = 24000, channels: int = 1
-    ) -> AsyncIterator[bytes]:
+        self,
+        text: str,
+        *,
+        sample_rate: int = 24000,
+        channels: int = 1,
+        on_stats: Callable[[SpeechChunkStats], None] | None = None,
+    ) -> AsyncGenerator[bytes]:
         """PCM of one chunk as it is synthesized: the first bytes arrive in ~0.3 s."""
         if not text or len(text) > 200:
             raise ValueError("Orpheus text chunk must contain 1..200 characters")
@@ -155,40 +168,51 @@ class GroqSpeech:
         first_ms: float | None = None
         total = 0
         wav = WavStream()
-        async with self.client.stream(
-            "POST",
-            "audio/speech",
-            json={
-                "model": self.model,
-                "voice": self.voice,
-                "input": text,
-                "response_format": "wav",
-            },
-            timeout=30,
-        ) as response:
-            response.raise_for_status()
-            async for part in response.aiter_bytes():
-                pcm = wav.feed(part)
-                if not pcm:
-                    continue
-                if (wav.sample_rate, wav.channels) != (sample_rate, channels):
-                    raise ValueError("Unexpected Orpheus audio format")
-                if first_ms is None:
-                    first_ms = (time.perf_counter() - started) * 1000
-                total += len(pcm)
-                yield pcm
-        if not total:
-            raise ValueError("Invalid Orpheus audio format or empty PCM")
-        logger.info(
-            "groq_tts model=%s chars=%d first_audio_ms=%.0f total_ms=%.0f audio_s=%.3f "
-            "estimated_usd=%.6f",
-            self.model,
-            len(text),
-            first_ms or 0,
-            (time.perf_counter() - started) * 1000,
-            total / (sample_rate * channels * 2),
-            len(text) * 22 / 1_000_000,
-        )
+        try:
+            async with self.client.stream(
+                "POST",
+                "audio/speech",
+                json={
+                    "model": self.model,
+                    "voice": self.voice,
+                    "input": text,
+                    "response_format": "wav",
+                },
+                timeout=30,
+            ) as response:
+                response.raise_for_status()
+                async for part in response.aiter_bytes():
+                    pcm = wav.feed(part)
+                    if not pcm:
+                        continue
+                    if (wav.sample_rate, wav.channels) != (sample_rate, channels):
+                        raise ValueError("Unexpected Orpheus audio format")
+                    if first_ms is None:
+                        first_ms = (time.perf_counter() - started) * 1000
+                    total += len(pcm)
+                    yield pcm
+            if not total:
+                raise ValueError("Invalid Orpheus audio format or empty PCM")
+            logger.info(
+                "groq_tts model=%s chars=%d first_audio_ms=%.0f total_ms=%.0f audio_s=%.3f "
+                "estimated_usd=%.6f",
+                self.model,
+                len(text),
+                first_ms or 0,
+                (time.perf_counter() - started) * 1000,
+                total / (sample_rate * channels * 2),
+                len(text) * 22 / 1_000_000,
+            )
+        finally:
+            if on_stats is not None:
+                on_stats(
+                    SpeechChunkStats(
+                        chars=len(text),
+                        audio_ms=total / (sample_rate * channels * 2) * 1000,
+                        first_audio_ms=first_ms,
+                        total_ms=(time.perf_counter() - started) * 1000,
+                    )
+                )
 
     async def chunk(self, text: str) -> SpeechAudio:
         if not text or len(text) > 200:

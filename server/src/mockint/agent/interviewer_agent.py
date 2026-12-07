@@ -7,25 +7,29 @@ are added to the turn context, and a timer ends the interview when time is up.
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from typing import Any, Literal
 
 from livekit import rtc
-from livekit.agents import Agent, AgentSession, FlushSentinel, ModelSettings, llm
+from livekit.agents import Agent, AgentSession, FlushSentinel, ModelSettings, StopResponse, llm
 
 # Not public API, but it is exactly what Agent.update_instructions applies to its own context.
 from livekit.agents.voice.generation import update_instructions as update_ctx_instructions
 
 from mockint.agent.audio_buffer import buffer_audio_start
+from mockint.agent.farewell import Farewell
 from mockint.agent.recorder import SessionRecorder
 from mockint.application.director import InterviewDirector
+from mockint.application.interviewer import CLOSING_PHRASE, is_farewell
 from mockint.application.scenario import StageChange
 from mockint.application.turn_recovery import DialogueTurn, continuation_note
+from mockint.domain.session import InterviewStage
 
 logger = logging.getLogger(__name__)
 
-TICK_S = 5.0
+TICK_S = 0.2
 HintState = Literal["pending", "ready", "empty", "unavailable"]
 # Writes the candidate's sample answer: (earlier dialogue as (speaker, text), the reply) -> text.
 SuggestHint = Callable[[list[tuple[str, str]], str], Awaitable[str | None]]
@@ -104,6 +108,10 @@ class InterviewerAgent(Agent):
         suggest_hint: SuggestHint | None = None,
         on_timer_end: Callable[[], Awaitable[None]] | None = None,
         tts_start_buffer_s: float = 0.0,
+        finish_session: Callable[[], Awaitable[None]] | None = None,
+        farewell_grace_s: float = 3,
+        farewell_max_wait_s: float = 8,
+        wrap_up_idle_s: float = 15,
         refine_transcript: Callable[[llm.ChatMessage], None] | None = None,
     ) -> None:
         super().__init__(instructions=instructions)
@@ -118,8 +126,46 @@ class InterviewerAgent(Agent):
         self._refine_transcript = refine_transcript
         self._hint_generation = 0
         self._timer: asyncio.Task[None] | None = None
+        self._finish_session = finish_session
+        self._farewell: Farewell | None = None
+        self._farewell_options = (farewell_grace_s, farewell_max_wait_s, wrap_up_idle_s)
+
+    @property
+    def closing(self) -> bool:
+        return self._farewell is not None and self._farewell.closing
+
+    def committed_reply(self, message: llm.ChatMessage) -> None:
+        if (
+            self._farewell is not None
+            and self._director.stage is InterviewStage.WRAP_UP
+            and message.text_content
+            and (
+                is_farewell(message.text_content) or message.extra.get("interview_farewell") is True
+            )
+        ):
+            self._farewell.committed(interrupted=message.interrupted)
 
     async def llm_node(
+        self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings
+    ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
+        if self.closing:
+            return
+        spoken: list[str] = []
+        async for chunk in self._reply_node(chat_ctx, tools, model_settings):
+            if isinstance(chunk, str):
+                spoken.append(chunk)
+            elif isinstance(chunk, llm.ChatChunk) and chunk.delta and chunk.delta.content:
+                spoken.append(chunk.delta.content)
+            yield chunk
+        if self._director.stage is InterviewStage.WRAP_UP and is_farewell("".join(spoken)):
+            # The SDK carries delta.extra to this generation's committed ChatMessage,
+            # including interrupted playback. Cancelled speculative replies never commit.
+            yield llm.ChatChunk(
+                id="farewell",
+                delta=llm.ChoiceDelta(role="assistant", extra={"interview_farewell": True}),
+            )
+
+    async def _reply_node(
         self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings
     ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
         context = with_user_turn(chat_ctx)
@@ -201,6 +247,8 @@ class InterviewerAgent(Agent):
     async def on_user_turn_completed(
         self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
     ) -> None:
+        if not self._director.started or self.closing:
+            raise StopResponse()
         if self._refine_transcript is not None:
             self._refine_transcript(new_message)
         if (change := self._director.tick()) is not None:
@@ -224,17 +272,36 @@ class InterviewerAgent(Agent):
 
     def start_timer(self, session: AgentSession[Any]) -> None:
         """Advance stages while the candidate is silent, and end the interview on time."""
+        grace, max_wait, idle = self._farewell_options
+        self._farewell = Farewell(
+            clock=time.monotonic,
+            finish=lambda: self._finish(session),
+            say_goodbye=lambda: session.generate_reply(
+                instructions=f"Close the interview now. End with: {CLOSING_PHRASE}"
+            ),
+            on_closing=self._recorder.on_closing,
+            grace_s=grace,
+            max_wait_s=max_wait,
+            idle_s=idle,
+        )
+        session.on(
+            "conversation_item_added",
+            lambda ev: (
+                self.committed_reply(ev.item)
+                if isinstance(ev.item, llm.ChatMessage) and ev.item.role == "assistant"
+                else None
+            ),
+        )
         self._timer = asyncio.create_task(self._run_timer(session), name="interview-timer")
 
     def stop_timer(self) -> None:
         if self._timer is not None:
             self._timer.cancel()
 
-    async def _run_timer(self, session: AgentSession[Any]) -> None:
-        while not self._director.is_over:
-            await asyncio.sleep(min(TICK_S, self._director.remaining_s))
-            if (change := self._director.tick()) is not None:
-                await self._apply(change)
+    async def _finish(self, session: AgentSession[Any]) -> None:
+        if self._finish_session is not None:
+            await self._finish_session()
+            return
         try:
             await self._drain()
             await self._recorder.close("timer")
@@ -242,3 +309,16 @@ class InterviewerAgent(Agent):
                 await self._on_timer_end()
         finally:
             session.shutdown()
+
+    async def _run_timer(self, session: AgentSession[Any]) -> None:
+        assert self._farewell is not None
+        while True:
+            await asyncio.sleep(TICK_S)
+            if not self.closing and (change := self._director.tick()) is not None:
+                await self._apply(change)
+            if await self._farewell.tick(
+                session,
+                wrap_up=self._director.stage is InterviewStage.WRAP_UP,
+                over=self._director.is_over,
+            ):
+                return
