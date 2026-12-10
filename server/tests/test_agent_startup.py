@@ -43,6 +43,7 @@ def startup(monkeypatch: pytest.MonkeyPatch) -> Any:
     ctx = MagicMock(connect=AsyncMock())
     ctx.proc.userdata = {"vad": MagicMock()}
     ctx.room.remote_participants = {"candidate": MagicMock(attributes={"mockint.client": "2"})}
+    ctx.room.local_participant.set_attributes = AsyncMock()
     rpcs: dict[str, Any] = {}
     ctx.room.local_participant.register_rpc_method.side_effect = rpcs.__setitem__
     monkeypatch.setattr(worker, "session_id_from_room", lambda _: uuid4())

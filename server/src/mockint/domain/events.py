@@ -77,6 +77,9 @@ class AgentTurnPayload(TolerantModel):
     interrupted_at_char: int | None = Field(
         default=None, ge=0, description="Unicode code point offset in text"
     )
+    truncated_chars: int | None = Field(
+        default=None, ge=0, description="Characters of a self-answering tail cut from the reply"
+    )
 
 
 class UserRequestPayload(TolerantModel):
@@ -111,6 +114,7 @@ class ErrorPayload(TolerantModel):
 
 class ConnectionPayload(TolerantModel):
     state: Literal["disconnected", "reconnected"]
+    away_ms: int | None = None
 
 
 class SessionEndedPayload(TolerantModel):

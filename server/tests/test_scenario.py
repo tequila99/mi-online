@@ -124,3 +124,62 @@ def test_interviewer_speech_before_candidate_questions_does_not_count() -> None:
     machine.tick()
     assert machine.tick() is None
     assert machine.stage is S.CANDIDATE_QUESTIONS
+
+
+def test_pause_freezes_elapsed_time_and_stages() -> None:
+    clock = Clock()
+    machine = StageMachine(30 * 60, clock, pause_budget_s=300)
+    machine.start()
+    clock.now += 100
+    machine.pause()
+    assert machine.clock_frozen
+    clock.now += 200
+    assert machine.elapsed_s == pytest.approx(100)
+    assert machine.tick() is None or machine.stage is S.SMALL_TALK
+    machine.resume()
+    assert not machine.clock_frozen
+    clock.now += 50
+    assert machine.elapsed_s == pytest.approx(150)
+    assert machine.paused_total_s == pytest.approx(200)
+
+
+def test_pause_beyond_the_budget_lets_the_clock_run_again() -> None:
+    clock = Clock()
+    machine = StageMachine(10 * 60, clock, pause_budget_s=60)
+    machine.start()
+    clock.now += 10
+    machine.pause()
+    clock.now += 59
+    assert machine.clock_frozen
+    assert machine.elapsed_s == pytest.approx(10)
+    clock.now += 41  # 100 s away, only 60 forgiven
+    assert not machine.clock_frozen
+    assert machine.elapsed_s == pytest.approx(50)
+    clock.now += 550
+    assert machine.is_over
+
+
+def test_zero_budget_keeps_the_old_behaviour() -> None:
+    clock = Clock()
+    machine = StageMachine(30 * 60, clock)
+    machine.start()
+    machine.pause()
+    clock.now += 100
+    assert not machine.clock_frozen
+    assert machine.elapsed_s == pytest.approx(100)
+
+
+def test_pause_before_start_and_repeated_calls_are_harmless() -> None:
+    clock = Clock()
+    machine = StageMachine(30 * 60, clock, pause_budget_s=300)
+    machine.pause()
+    machine.resume()
+    machine.start()
+    machine.pause()
+    clock.now += 10
+    machine.pause()  # the first pause stays in force
+    clock.now += 10
+    machine.resume()
+    machine.resume()
+    assert machine.elapsed_s == pytest.approx(0)
+    assert machine.paused_total_s == pytest.approx(20)

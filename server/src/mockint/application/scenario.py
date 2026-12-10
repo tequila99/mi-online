@@ -57,12 +57,17 @@ class StageChange:
 class StageMachine:
     """Which stage the interview is in, given the elapsed time."""
 
-    def __init__(self, duration_s: float, clock: Callable[[], float]) -> None:
+    def __init__(
+        self, duration_s: float, clock: Callable[[], float], *, pause_budget_s: float = 0.0
+    ) -> None:
         if duration_s <= 0:
             raise ValueError("duration must be positive")
         self.duration_s = duration_s
         self._clock = clock
+        self._pause_budget_s = max(0.0, pause_budget_s)
         self._t0: float | None = None
+        self._paused_since: float | None = None
+        self._paused_total = 0.0
         self._starts = stage_starts(duration_s)
         self._stage: InterviewStage | None = None
         self._questions_invited = False
@@ -73,8 +78,24 @@ class StageMachine:
         return self._stage or STAGE_ORDER[0]
 
     @property
+    def paused_total_s(self) -> float:
+        """How much of the pauses the clock has forgiven so far (capped by the budget)."""
+        current = 0.0 if self._paused_since is None else self._clock() - self._paused_since
+        return min(self._paused_total + max(0.0, current), self._pause_budget_s)
+
+    @property
+    def clock_frozen(self) -> bool:
+        """Paused and the pause budget is not used up: the interview time stands still."""
+        return (
+            self._paused_since is not None
+            and self._paused_total + (self._clock() - self._paused_since) < self._pause_budget_s
+        )
+
+    @property
     def elapsed_s(self) -> float:
-        return 0.0 if self._t0 is None else max(0.0, self._clock() - self._t0)
+        if self._t0 is None:
+            return 0.0
+        return max(0.0, self._clock() - self._t0 - self.paused_total_s)
 
     @property
     def remaining_s(self) -> float:
@@ -92,6 +113,16 @@ class StageMachine:
         self._t0 = self._clock()
         self._stage = STAGE_ORDER[0]
         return StageChange(None, self._stage, "timer", 0.0)
+
+    def pause(self) -> None:
+        """Stop the clock (the candidate is away); no-op before start and when already paused."""
+        if self._t0 is not None and self._paused_since is None:
+            self._paused_since = self._clock()
+
+    def resume(self) -> None:
+        if self._paused_since is not None:
+            self._paused_total += max(0.0, self._clock() - self._paused_since)
+            self._paused_since = None
 
     def note_interviewer_spoke(self) -> None:
         """The interviewer said something; in the candidate-questions stage that is the invite."""

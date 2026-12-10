@@ -39,6 +39,11 @@ class Farewell:
         self._proactive = False
         self._over_since: float | None = None
 
+    def reset_idle(self) -> None:
+        """Forget accumulated silence, e.g. when the candidate was away and just came back."""
+        self._quiet_since = None
+        self._over_since = None
+
     def committed(self, *, interrupted: bool) -> None:
         if self.closing:
             return

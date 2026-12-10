@@ -248,12 +248,13 @@ async def test_connection_changes_are_logged(recorder: SessionRecorder, tmp_path
 
     await recorder.start()
     recorder.on_connection("disconnected")
-    recorder.on_connection("reconnected")
+    recorder.on_connection("reconnected", 4200)
     await recorder.close("user")
 
     events = await JsonlSessionEventLog(tmp_path / "sessions").read(SESSION)
-    states = [e.payload.state for e in events if isinstance(e, ConnectionEvent)]
-    assert states == ["disconnected", "reconnected"]
+    payloads = [e.payload for e in events if isinstance(e, ConnectionEvent)]
+    assert [p.state for p in payloads] == ["disconnected", "reconnected"]
+    assert [p.away_ms for p in payloads] == [None, 4200]
 
 
 async def test_contextual_transcript_replaces_fragments_in_report_and_audio(
@@ -319,3 +320,14 @@ async def test_internal_playback_events_roundtrip_and_stop_after_close(
     assert tts[0].payload == stats
     assert [e.payload.resumed for e in events if isinstance(e, InterruptionEvent)] == [True, False]
     assert [e.seq for e in events] == list(range(len(events)))
+
+
+async def test_truncated_chars_reach_the_agent_turn(
+    tmp_path: Path, recorder: SessionRecorder
+) -> None:
+    await recorder.start()
+    recorder.on_agent_message(AgentMessage(text="Why?", truncated_chars=42))
+    await recorder.close("user")
+
+    turns = [e for e in await _events(tmp_path) if isinstance(e, AgentTurnEvent)]
+    assert [t.payload.truncated_chars for t in turns] == [42]

@@ -60,6 +60,7 @@ class DiagnosticEvent(StrictModel):
     to_stage: str | None = None
     stage_reason: str | None = None
     connection_state: str | None = None
+    away_ms: int | None = None
     request_kind: str | None = None
     interrupted: bool | None = None
     started_ms: int | None = None
@@ -67,6 +68,7 @@ class DiagnosticEvent(StrictModel):
     speech_started_ms: int | None = None
     speech_ended_ms: int | None = None
     spoken_chars: int | None = None
+    truncated_chars: int | None = None
     continuation: ContinuationKind | None = None
     eou_probability: float | None = None
     eou_reason: Literal["pending", "model"] | None = None
@@ -259,7 +261,9 @@ def _event(event: StoredEvent) -> DiagnosticEvent:
                 **base,
             )
         case ConnectionEvent(payload=p):
-            return DiagnosticEvent(type=event.type, connection_state=p.state, **base)
+            return DiagnosticEvent(
+                type=event.type, connection_state=p.state, away_ms=p.away_ms, **base
+            )
         case UserRequestEvent(payload=p):
             return DiagnosticEvent(type=event.type, request_kind=p.kind, **base)
         case AgentTurnEvent(payload=p):
@@ -268,6 +272,7 @@ def _event(event: StoredEvent) -> DiagnosticEvent:
                 interrupted=p.interrupted,
                 started_ms=p.started_ms,
                 spoken_chars=len(p.text),
+                truncated_chars=p.truncated_chars,
                 **base,
             )
         case UserTurnEvent(payload=p):

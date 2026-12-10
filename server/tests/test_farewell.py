@@ -130,3 +130,16 @@ async def test_hard_boundary_preserves_farewell_grace_and_candidate_answer() -> 
     h.state.user_state = "speaking"
     assert not await h.tick(3, over=True)
     assert await h.tick(11, over=True)
+
+
+async def test_reset_idle_forgets_silence_before_the_drop() -> None:
+    h = Harness()
+    await h.tick(0)
+    await h.tick(14)
+    h.policy.reset_idle()
+    await h.tick(100)  # a long pause in between must not count as silence
+    assert h.replies == 0
+    await h.tick(114)
+    assert h.replies == 0
+    await h.tick(116)
+    assert h.replies == 1

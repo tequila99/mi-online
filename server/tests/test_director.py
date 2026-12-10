@@ -220,3 +220,16 @@ def test_director_waits_for_explicit_start_before_advancing_clock() -> None:
     assert director.started
     assert director.tick() is None
     assert director.remaining_s == 1800
+
+
+def test_director_proxies_the_pause() -> None:
+    clock = Clock()
+    director = InterviewDirector(_config(), clock=clock, pause_budget_s=120)
+    director.start()
+    clock.now += 30
+    director.pause()
+    assert director.clock_frozen
+    clock.now += 60
+    director.resume()
+    assert director.elapsed_s == pytest.approx(30)
+    assert director.paused_total_s == pytest.approx(60)

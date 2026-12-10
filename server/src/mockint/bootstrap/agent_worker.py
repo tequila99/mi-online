@@ -8,6 +8,7 @@ Run from the repository root so `.env` and `./data` are shared with docker compo
 """
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -235,7 +236,27 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         profile=cv_profile,
         questions=question_source,
         session_brief=question_source.brief,
+        pause_budget_s=settings.interview_pause_budget_s,
     )
+
+    clock_tasks: set[asyncio.Task[None]] = set()
+
+    async def set_clock_attribute(value: str) -> None:
+        try:
+            await ctx.room.local_participant.set_attributes({"mockint.clock": value})
+        except Exception:
+            logger.warning(
+                "could not publish the interview clock for %s", session_id, exc_info=True
+            )
+
+    def publish_clock() -> None:
+        """Hand the interview clock to the client as an agent attribute, so a late joiner has it."""
+        value = json.dumps(
+            {"elapsed_s": round(director.elapsed_s, 1), "frozen": director.clock_frozen}
+        )
+        task = asyncio.create_task(set_clock_attribute(value), name="interview-clock")
+        clock_tasks.add(task)  # keep a reference until it finishes
+        task.add_done_callback(clock_tasks.discard)
 
     @session.on("conversation_item_added")
     def remember_question(event: ConversationItemAddedEvent) -> None:
@@ -354,12 +375,39 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
 
     greeting_started = False
 
+    def pause_clock() -> None:
+        director.pause()
+        agent.reset_idle()
+        if greeting_started and not agent.closing and ending is None:
+            # The greeting is not interruptible by default; nobody hears it anyway.
+            with contextlib.suppress(RuntimeError):
+                session.interrupt(force=True)
+        if director.started:
+            publish_clock()
+
     async def welcome_back() -> None:
         if not greeting_started or agent.closing or ending is not None:
+            director.resume()
             return
+        # Audio sent before the client is ready goes into a sleeping AudioContext.
+        try:
+            async with asyncio.timeout(settings.client_ready_timeout_s):
+                await wait_for_participant_attribute(
+                    ctx.room, identity=CANDIDATE_IDENTITY, attribute="mockint.ready", value="1"
+                )
+        except (TimeoutError, RuntimeError):
+            if watcher.waiting or ctx.room.remote_participants.get(CANDIDATE_IDENTITY) is None:
+                return  # gone again, the pause stays
+        if watcher.waiting:
+            return
+        director.resume()
+        agent.reset_idle()
+        publish_clock()
+        agent.allow_follow_up_once()
         session.generate_reply(
             instructions="The candidate lost the connection and is back. Welcome them back in "
-            "one short sentence and repeat your last question."
+            "one short sentence. If they had already answered your last question, react to "
+            "that answer; otherwise repeat your last question."
         )
 
     watcher = ConnectionWatcher(
@@ -368,15 +416,20 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         log=recorder,
         on_expired=end_after_grace,
         on_reconnected=welcome_back,
+        on_pause=pause_clock,
     )
     ctx.room.on("participant_disconnected", lambda p: watcher.participant_disconnected(p.identity))
     ctx.room.on("participant_connected", lambda p: watcher.participant_connected(p.identity))
+
+    def reply_once(note: str) -> object:
+        agent.allow_follow_up_once()
+        return session.generate_reply(instructions=note)
 
     controls = SessionControls(
         candidate_identity=CANDIDATE_IDENTITY,
         director=director,
         recorder=recorder,
-        reply=lambda note: session.generate_reply(instructions=note),
+        reply=reply_once,
         end=end_on_request,
         dialogue=lambda: dialogue_turns(agent.chat_ctx),
         can_reply=lambda: greeting_started and not agent.closing and ending is None,
@@ -453,6 +506,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         )
     )
     recorder.on_stage_changed(director.start())
+    publish_clock()
     agent.start_timer(session)
     session.input.set_audio_enabled(True)
     greeting_started = True
