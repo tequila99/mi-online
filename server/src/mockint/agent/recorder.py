@@ -85,6 +85,7 @@ class AgentMessage:
     llm_ttft: float | None = None
     tts_ttfb: float | None = None
     started_speaking_at: float | None = None
+    truncated_chars: int | None = None
 
 
 class SessionRecorder:
@@ -207,6 +208,7 @@ class SessionRecorder:
                     ),
                     interrupted=msg.interrupted,
                     interrupted_at_char=len(msg.text) if msg.interrupted else None,
+                    truncated_chars=msg.truncated_chars,
                 ),
             )
         )
@@ -271,9 +273,15 @@ class SessionRecorder:
                 )
             )
 
-    def on_connection(self, state: Literal["disconnected", "reconnected"]) -> None:
+    def on_connection(
+        self, state: Literal["disconnected", "reconnected"], away_ms: int | None = None
+    ) -> None:
         if not self._closed:
-            self._emit(ConnectionEvent(**self._envelope(), payload=ConnectionPayload(state=state)))
+            self._emit(
+                ConnectionEvent(
+                    **self._envelope(), payload=ConnectionPayload(state=state, away_ms=away_ms)
+                )
+            )
 
     def on_error(self, component: str, code: str, message: str) -> None:
         if not self._closed:

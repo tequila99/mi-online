@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     wrap_up_idle_s: float = Field(default=15.0, gt=0)
 
     reconnect_window_s: float = 300.0  # how long a dropped candidate may come back
+    # How much of the candidate's absence the interview clock forgives in total.
+    interview_pause_budget_s: float = Field(default=300.0, ge=0)
     session_stale_s: float = 900.0  # an "active" session silent this long lost its agent
     reap_interval_s: float = 60.0
 

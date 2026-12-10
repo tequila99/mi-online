@@ -33,12 +33,15 @@ class InterviewDirector:
         profile: CVProfile | None = None,
         questions: QuestionSource | None = None,
         session_brief: str = "",
+        pause_budget_s: float = 0.0,
     ) -> None:
         self._config = config
         self._profile = profile
         self._questions = questions
         self._session_brief = session_brief
-        self._machine = StageMachine(config.duration_min * 60.0, clock)
+        self._machine = StageMachine(
+            config.duration_min * 60.0, clock, pause_budget_s=pause_budget_s
+        )
         self._asked: list[str] = []
 
     @property
@@ -48,6 +51,24 @@ class InterviewDirector:
     @property
     def remaining_s(self) -> float:
         return self._machine.remaining_s
+
+    @property
+    def elapsed_s(self) -> float:
+        return self._machine.elapsed_s
+
+    @property
+    def clock_frozen(self) -> bool:
+        return self._machine.clock_frozen
+
+    @property
+    def paused_total_s(self) -> float:
+        return self._machine.paused_total_s
+
+    def pause(self) -> None:
+        self._machine.pause()
+
+    def resume(self) -> None:
+        self._machine.resume()
 
     @property
     def is_over(self) -> bool:

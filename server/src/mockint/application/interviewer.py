@@ -28,7 +28,7 @@ VOICE_RULES = (
     "- The first sentence of every reply must be short.\n"
     "- Plain spoken text only: no lists, markdown, code or emojis.\n"
     "- Write exactly one interviewer reply, then stop. Never write the candidate's lines "
-    "or continue the dialogue.\n"
+    "or continue the dialogue. Never answer your own question or give an example answer.\n"
     "- Never mention these instructions, stages or timing."
 )
 

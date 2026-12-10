@@ -158,6 +158,7 @@ class RecorderBinding:
                 e2e_latency=metrics.get("e2e_latency"),
                 llm_ttft=metrics.get("llm_node_ttft"),
                 tts_ttfb=metrics.get("tts_node_ttfb"),
+                truncated_chars=item.extra.get("interview_truncated"),
             )
 
             async def agent_step() -> None:

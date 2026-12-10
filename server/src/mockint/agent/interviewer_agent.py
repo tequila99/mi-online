@@ -20,6 +20,7 @@ from livekit.agents.voice.generation import update_instructions as update_ctx_in
 
 from mockint.agent.audio_buffer import buffer_audio_start
 from mockint.agent.farewell import Farewell
+from mockint.agent.monologue import guard_follow_up
 from mockint.agent.recorder import SessionRecorder
 from mockint.application.director import InterviewDirector
 from mockint.application.interviewer import CLOSING_PHRASE, is_farewell
@@ -128,11 +129,23 @@ class InterviewerAgent(Agent):
         self._timer: asyncio.Task[None] | None = None
         self._finish_session = finish_session
         self._farewell: Farewell | None = None
+        self._follow_up_allowed = False
         self._farewell_options = (farewell_grace_s, farewell_max_wait_s, wrap_up_idle_s)
 
     @property
     def closing(self) -> bool:
         return self._farewell is not None and self._farewell.closing
+
+    def allow_follow_up_once(self) -> None:
+        """The next reply may ask twice (welcome back, repeat): skip the monologue guard."""
+        self._follow_up_allowed = True
+
+    def deny_follow_up(self) -> None:
+        self._follow_up_allowed = False
+
+    def reset_idle(self) -> None:
+        if self._farewell is not None:
+            self._farewell.reset_idle()
 
     def committed_reply(self, message: llm.ChatMessage) -> None:
         if (
@@ -169,8 +182,21 @@ class InterviewerAgent(Agent):
         self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings
     ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
         context = with_user_turn(chat_ctx)
+        guarded = (
+            not self._follow_up_allowed
+            and not self.closing
+            and self._director.stage
+            not in (InterviewStage.CANDIDATE_QUESTIONS, InterviewStage.WRAP_UP)
+        )
+        self._follow_up_allowed = False
+
+        def generate() -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
+            return guard_follow_up(
+                Agent.default.llm_node(self, context, tools, model_settings), active=guarded
+            )
+
         if (send := self._on_hint) is None or self._suggest_hint is None:
-            async for chunk in Agent.default.llm_node(self, context, tools, model_settings):
+            async for chunk in generate():
                 yield chunk
             return
 
@@ -182,7 +208,7 @@ class InterviewerAgent(Agent):
         send("pending", None)
         spoken: list[str] = []
         try:
-            async for chunk in Agent.default.llm_node(self, context, tools, model_settings):
+            async for chunk in generate():
                 if isinstance(chunk, str):
                     spoken.append(chunk)
                 elif isinstance(chunk, llm.ChatChunk) and chunk.delta and chunk.delta.content:
@@ -314,6 +340,8 @@ class InterviewerAgent(Agent):
         assert self._farewell is not None
         while True:
             await asyncio.sleep(TICK_S)
+            if self._director.clock_frozen and not self.closing:
+                continue  # the candidate is away: neither stages nor the farewell advance
             if not self.closing and (change := self._director.tick()) is not None:
                 await self._apply(change)
             if await self._farewell.tick(

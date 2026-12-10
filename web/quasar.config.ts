@@ -22,10 +22,13 @@ export default defineConfig(() => ({
       viteConf.define['import.meta.env.VITE_TELEGRAM_DEBUG'] = JSON.stringify(process.env.VITE_TELEGRAM_DEBUG === 'true')
       viteConf.build ??= {}
       // Bundle fonts with the stylesheet so rendering needs no separate font request.
-      viteConf.build.assetsInlineLimit = (filePath) =>
-        /[/\\]@fontsource-variable[/\\](?:onest|golos-text)[/\\]files[/\\].+\.woff2$/.test(filePath)
+      viteConf.build.assetsInlineLimit = (filePath) => {
+        // The wake-lock video must stay a real file: iOS refuses to play a data: URI in the background.
+        if (/[/\\]wake\.(?:webm|mp4)$/.test(filePath)) return false
+        return /[/\\]@fontsource-variable[/\\](?:onest|golos-text)[/\\]files[/\\].+\.woff2$/.test(filePath)
           ? true
           : undefined
+      }
     },
   },
 

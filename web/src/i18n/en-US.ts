@@ -222,6 +222,7 @@ export default {
     closed: "This interview has already ended",
     accessFailed: "Could not access the interview",
     connectionFailed: "Could not connect",
+    audioBlocked: "The browser blocked audio playback. Allow sound for this site and try again.",
     micFailed: "Could not turn on the microphone",
     micDenied: "Microphone access is blocked. Allow it in your browser settings and try again.",
     micMissing: "No microphone found.",
