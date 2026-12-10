@@ -895,7 +895,10 @@ export interface components {
         };
         /** ConnectionPayload */
         ConnectionPayload: {
-            /** Away Ms */
+            /**
+             * Away Ms
+             * @description How long the candidate was away
+             */
             away_ms?: number | null;
             /**
              * State

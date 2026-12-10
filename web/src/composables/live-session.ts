@@ -199,7 +199,8 @@ export function useLiveSession(sessionId: () => string) {
     clockFrozen = clock.frozen === true
     elapsedS.value = Math.floor(clock.elapsed_s)
     if (clockFrozen) removeInterval()
-    else if (phase.value === 'live' && readySent) startClock()
+    // The server already decided time runs, so the screen follows even without our ready.
+    else if (phase.value === 'live') startClock()
   }
 
   function bind(r: Room): void {
@@ -448,20 +449,26 @@ export function useLiveSession(sessionId: () => string) {
       // Invoke both synchronously in this new gesture, before awaiting anything.
       await audioAttempt(() => Promise.all([meterContext?.resume(), room.value?.startAudio()]))
       if (!isCurrentRoom(current)) return
-      if (meterContext?.state !== 'running' || (room.value && !room.value.canPlaybackAudio)) {
-        fallback.value = 'playback-blocked'
-        needsAudioUnlock.value = false
+      // Without an AudioContext only Telegram (which relies on it) counts as blocked.
+      const contextBlocked = meterContext ? meterContext.state !== 'running' : platform.kind === 'telegram'
+      if (contextBlocked || (room.value && !room.value.canPlaybackAudio)) {
+        blockPlayback()
         return
       }
       needsAudioUnlock.value = false
-      if (room.value?.state !== ConnectionState.Connected) await connect()
+      // Leave a room that LiveKit is still restoring alone: connecting again would drop it.
+      if (!room.value || phase.value === 'dropped' || phase.value === 'idle') await connect()
       else await markReady()
     } catch {
-      if (isCurrentRoom(current)) {
-        needsAudioUnlock.value = false
-        fallback.value = 'playback-blocked'
-      }
+      if (isCurrentRoom(current)) blockPlayback()
     }
+  }
+
+  function blockPlayback(): void {
+    needsAudioUnlock.value = false
+    // Only Telegram has a handoff screen; elsewhere say what happened.
+    if (platform.kind === 'telegram') fallback.value = 'playback-blocked'
+    else error.value = i18n.global.t('session.audioBlocked')
   }
 
   async function setMic(enabled: boolean): Promise<void> {

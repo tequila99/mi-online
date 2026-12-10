@@ -393,6 +393,8 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         generation = away_generation
         if not greeting_started or agent.closing or ending is not None:
             director.resume()
+            if director.started:
+                publish_clock()  # a client joining now must not read the stale frozen clock
             return
         # Audio sent before the client is ready goes into a sleeping AudioContext.
         try:

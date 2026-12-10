@@ -3,6 +3,9 @@
 The voice rules forbid it, but a model sometimes writes "question -> example answer ->
 next question" in one generation. The first question is spoken as it streams; whatever
 follows is held until the generation ends and dropped only if it has that shape.
+
+Trade-offs: a legitimate "rhetorical question -> remark -> real question" has the same shape
+and loses its tail, and a tail that is kept reaches the voice only after the generation ends.
 """
 
 import logging

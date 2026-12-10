@@ -114,7 +114,7 @@ class ErrorPayload(TolerantModel):
 
 class ConnectionPayload(TolerantModel):
     state: Literal["disconnected", "reconnected"]
-    away_ms: int | None = None
+    away_ms: int | None = Field(default=None, ge=0, description="How long the candidate was away")
 
 
 class SessionEndedPayload(TolerantModel):

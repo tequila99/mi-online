@@ -533,12 +533,14 @@
           "away_ms": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "How long the candidate was away",
             "title": "Away Ms"
           },
           "state": {

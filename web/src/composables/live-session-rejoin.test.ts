@@ -220,3 +220,15 @@ it('blocked playback outside Telegram asks for a tap instead of failing', async 
   expect(live.needsAudioUnlock.value).toBe(true)
   expect(live.error.value).toBe('')
 })
+
+it('unlocking audio while LiveKit restores the room does not reconnect', async () => {
+  const live = session()
+  await live.connect()
+  sdk.rooms[0]!.emit(RoomEvent.Reconnecting)
+  ;(sdk.rooms[0] as unknown as { state: string }).state = 'reconnecting'
+  const post = vi.spyOn(api, 'POST')
+  post.mockClear()
+  await live.unlockAudio()
+  expect(post).not.toHaveBeenCalled()
+  expect(live.phase.value).toBe('reconnecting')
+})
