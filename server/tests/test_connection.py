@@ -9,9 +9,13 @@ GRACE = 0.05
 class Log:
     def __init__(self) -> None:
         self.states: list[str] = []
+        self.away: list[int | None] = []
 
-    def on_connection(self, state: Literal["disconnected", "reconnected"]) -> None:
+    def on_connection(
+        self, state: Literal["disconnected", "reconnected"], away_ms: int | None = None
+    ) -> None:
         self.states.append(state)
+        self.away.append(away_ms)
 
 
 class Probe:
@@ -107,3 +111,31 @@ async def test_a_failing_callback_does_not_break_the_watcher() -> None:
     w.participant_disconnected("candidate")
     await asyncio.sleep(GRACE * 3)  # the error is logged, not raised
     assert not w.waiting
+
+
+async def test_pause_and_resume_hooks_run_synchronously_and_away_time_is_logged() -> None:
+    now = [100.0]
+    order: list[str] = []
+    log = Log()
+
+    async def noop() -> None:
+        order.append("task")
+
+    w = ConnectionWatcher(
+        identity="candidate",
+        grace_s=GRACE,
+        log=log,
+        on_expired=noop,
+        on_reconnected=noop,
+        on_pause=lambda: order.append("pause"),
+        on_resume=lambda: order.append("resume"),
+        clock=lambda: now[0],
+    )
+    w.participant_disconnected("candidate")
+    assert order == ["pause"]  # before any background task could run
+    now[0] += 12.5
+    w.participant_connected("candidate")
+    assert order == ["pause", "resume"]
+    assert log.away == [None, 12500]
+    await asyncio.sleep(GRACE / 5)
+    assert order[-1] == "task"

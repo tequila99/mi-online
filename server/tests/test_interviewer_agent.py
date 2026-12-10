@@ -1,3 +1,4 @@
+import asyncio
 import itertools
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -436,4 +437,93 @@ async def test_microphone_turn_before_start_cannot_trigger_a_reply(
             _ctx(agent), llm.ChatMessage(role="user", content=["Can you hear me?"])
         )
     assert not agent._director.started
+    await recorder.close("user")
+
+
+async def _drive(
+    agent: InterviewerAgent, monkeypatch: pytest.MonkeyPatch, *pieces: str
+) -> list[object]:
+    async def generate(
+        _agent: Agent, _prompt: llm.ChatContext, _tools: list[llm.Tool], _settings: ModelSettings
+    ) -> AsyncIterator[str]:
+        for piece in pieces:
+            yield piece
+
+    monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
+    return await _run(agent, _ctx(agent))
+
+
+def _spoken(chunks: list[object]) -> str:
+    return "".join(c for c in chunks if isinstance(c, str))
+
+
+async def test_a_self_answering_reply_is_cut_and_marked(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, _, recorder = setup
+    chunks = await _drive(agent, monkeypatch, "Why index? ", "To speed reads. ", "What next?")
+    assert _spoken(chunks) == "Why index?"
+    marks = [
+        c.delta.extra for c in chunks if isinstance(c, llm.ChatChunk) and c.delta and c.delta.extra
+    ]
+    assert marks == [{"interview_truncated": len(" To speed reads. What next?")}]
+    await recorder.close("user")
+
+
+async def test_follow_up_guard_is_skipped_once_on_request(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, _, recorder = setup
+    agent.allow_follow_up_once()
+    pieces = ("Welcome back. ", "Why index? ", "To speed reads. ", "What next?")
+    assert _spoken(await _drive(agent, monkeypatch, *pieces)) == "".join(pieces)
+    assert _spoken(await _drive(agent, monkeypatch, *pieces[1:])) == "Why index?"
+    await recorder.close("user")
+
+
+async def test_guard_is_off_in_the_candidate_questions_stage(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, clock, recorder = setup
+    clock.now += stage_starts(30 * 60)[InterviewStage.CANDIDATE_QUESTIONS] + 1
+    change = agent._director.tick()
+    assert change is not None
+    pieces = ("Good question? ", "It depends on load. ", "Does that help?")
+    assert _spoken(await _drive(agent, monkeypatch, *pieces)) == "".join(pieces)
+    await recorder.close("user")
+
+
+async def test_a_frozen_clock_stops_the_timer_but_not_a_started_farewell(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, _, recorder = setup
+    director = agent._director
+    ticks: list[int] = []
+    monkeypatch.setattr(director, "tick", lambda: ticks.append(1))
+    monkeypatch.setattr("mockint.agent.interviewer_agent.TICK_S", 0.01)
+
+    class Speech:
+        agent_state = "listening"
+        user_state = "listening"
+
+    farewell_ticks: list[int] = []
+
+    class FakeFarewell:
+        closing = False
+
+        async def tick(self, *_a: object, **_k: object) -> bool:
+            farewell_ticks.append(1)
+            return False
+
+    agent._farewell = FakeFarewell()  # type: ignore[assignment]
+    monkeypatch.setattr(type(director), "clock_frozen", property(lambda _s: True))
+    task = asyncio.create_task(agent._run_timer(Speech()))  # type: ignore[arg-type]
+    await asyncio.sleep(0.1)
+    assert ticks == []
+    assert farewell_ticks == []
+    FakeFarewell.closing = True
+    await asyncio.sleep(0.1)
+    task.cancel()
+    assert farewell_ticks  # a farewell in progress keeps ticking
+    assert ticks == []
     await recorder.close("user")

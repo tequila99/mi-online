@@ -101,6 +101,19 @@
           "text": {
             "title": "Text",
             "type": "string"
+          },
+          "truncated_chars": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Characters of a self-answering tail cut from the reply",
+            "title": "Truncated Chars"
           }
         },
         "required": [
@@ -517,6 +530,19 @@
       },
       "ConnectionPayload": {
         "properties": {
+          "away_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the candidate was away",
+            "title": "Away Ms"
+          },
           "state": {
             "enum": [
               "disconnected",
@@ -594,6 +620,17 @@
       "DiagnosticEvent": {
         "additionalProperties": false,
         "properties": {
+          "away_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Away Ms"
+          },
           "connection_state": {
             "anyOf": [
               {
@@ -806,6 +843,17 @@
               }
             ],
             "title": "To Stage"
+          },
+          "truncated_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated Chars"
           },
           "turn_seq": {
             "anyOf": [

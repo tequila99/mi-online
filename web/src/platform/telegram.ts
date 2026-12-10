@@ -168,6 +168,10 @@ export async function createTelegramPlatform(): Promise<Platform> {
       if (miniApp.setHeaderColor.isAvailable() && miniApp.setHeaderColor.supports('rgb')) miniApp.setHeaderColor(header)
       if (miniApp.setBgColor.isAvailable()) miniApp.setBgColor(background)
     },
+    onActivated(callback) {
+      // Minimizing the mini app does not always fire `visibilitychange` in the WebView.
+      return sdk.on('visibility_changed', (payload) => { if (payload.is_visible) callback() })
+    },
     guardClosing(on) {
       const confirmation = on ? closingBehavior.enableConfirmation : closingBehavior.disableConfirmation
       const swipe = on ? swipeBehavior.disableVertical : swipeBehavior.enableVertical

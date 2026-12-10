@@ -699,6 +699,11 @@ export interface components {
             started_ms?: number | null;
             /** Text */
             text: string;
+            /**
+             * Truncated Chars
+             * @description Characters of a self-answering tail cut from the reply
+             */
+            truncated_chars?: number | null;
         };
         /** AnswerReview */
         AnswerReview: {
@@ -891,6 +896,11 @@ export interface components {
         /** ConnectionPayload */
         ConnectionPayload: {
             /**
+             * Away Ms
+             * @description How long the candidate was away
+             */
+            away_ms?: number | null;
+            /**
              * State
              * @enum {string}
              */
@@ -917,6 +927,8 @@ export interface components {
         };
         /** DiagnosticEvent */
         DiagnosticEvent: {
+            /** Away Ms */
+            away_ms?: number | null;
             /** Connection State */
             connection_state?: string | null;
             /** Continuation */
@@ -956,6 +968,8 @@ export interface components {
             started_ms?: number | null;
             /** To Stage */
             to_stage?: string | null;
+            /** Truncated Chars */
+            truncated_chars?: number | null;
             /** Turn Seq */
             turn_seq?: number | null;
             /** Type */

@@ -115,6 +115,7 @@ export function useLiveSession(sessionId: () => string) {
   const liveHint = shallowRef<LiveHint>()
   const elapsedS = ref(0)
   const endedByTimer = ref(false)
+  const closedWhileAway = ref(false) // the interview was over by the time the candidate came back
   const room = shallowRef<Room | null>(null)
   const volumeKey = 'mockint.interviewerVolume'
   const volume = ref(100)
@@ -129,6 +130,7 @@ export function useLiveSession(sessionId: () => string) {
   })
   const audioElements = new Map<Track, HTMLMediaElement>()
   let startedAt: number | null = null
+  let clockFrozen = false // the server holds the interview clock while the candidate is away
   let supportsHandshake = false
   let micSettled = false
   let readySent = false
@@ -137,6 +139,7 @@ export function useLiveSession(sessionId: () => string) {
   const { registerInterval, removeInterval } = useInterval()
 
   const busy = computed(() => phase.value === 'connecting')
+  let rejoining = false
 
   function isCurrentRoom(current: Room | null): boolean {
     return !disposed && phase.value !== 'ended' && room.value === current
@@ -166,6 +169,7 @@ export function useLiveSession(sessionId: () => string) {
   function startClock(): void {
     // Keep the first start across reconnects, and restore the interval for each new room.
     startedAt ??= Date.now()
+    if (clockFrozen) return
     registerInterval(() => {
       elapsedS.value = Math.floor((Date.now() - (startedAt ?? Date.now())) / 1000)
     }, 1000)
@@ -183,10 +187,26 @@ export function useLiveSession(sessionId: () => string) {
     )
   }
 
+  /** The agent publishes the interview clock as an attribute; follow it when it is there. */
+  function applyServerClock(participant: { kind?: ParticipantKind; attributes?: Record<string, string> }): void {
+    if (participant.kind !== ParticipantKind.AGENT) return
+    const raw = participant.attributes?.['mockint.clock']
+    if (!raw) return
+    let clock: { elapsed_s?: unknown; frozen?: unknown }
+    try { clock = JSON.parse(raw) } catch { return }
+    if (typeof clock.elapsed_s !== 'number' || !Number.isFinite(clock.elapsed_s) || clock.elapsed_s < 0) return
+    startedAt = Date.now() - clock.elapsed_s * 1000
+    clockFrozen = clock.frozen === true
+    elapsedS.value = Math.floor(clock.elapsed_s)
+    if (clockFrozen) removeInterval()
+    // The server already decided time runs, so the screen follows even without our ready.
+    else if (phase.value === 'live') startClock()
+  }
+
   function bind(r: Room): void {
     r.on(RoomEvent.AudioPlaybackStatusChanged, () => {
       if (!isCurrentRoom(r)) return
-      if (platform.kind === 'telegram') needsAudioUnlock.value = !r.canPlaybackAudio
+      needsAudioUnlock.value = !r.canPlaybackAudio
       if (r.canPlaybackAudio) void markReady()
     })
     r.on(RoomEvent.MediaDevicesError, () => {
@@ -237,6 +257,9 @@ export function useLiveSession(sessionId: () => string) {
       const message = decodeLiveHint(payload)
       if (message) liveHint.value = message
     })
+    r.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
+      if (isCurrentRoom(r) && 'mockint.clock' in changed) applyServerClock(participant)
+    })
     r.on(RoomEvent.Reconnecting, () => {
       if (!isCurrentRoom(r)) return
       liveHint.value = undefined
@@ -254,6 +277,7 @@ export function useLiveSession(sessionId: () => string) {
       clearMeter('user')
       agentSpeaking.value = false
       userSpeaking.value = false
+      removeInterval() // the client clock stands still until the candidate is back
       // A deliberate end sets `ended` first; anything else is a drop the candidate can undo.
       if (phase.value !== 'ended') {
         phase.value = 'dropped'
@@ -286,11 +310,21 @@ export function useLiveSession(sessionId: () => string) {
     })
   }
 
-  async function connect(): Promise<void> {
-    if (busy.value || phase.value === 'live') {
+  /** Join from a user gesture. */
+  const connect = (): Promise<void> => join('join')
+
+  /**
+   * Come back after a drop without a gesture. A failure here is not an error: the candidate
+   * is still away and the next attempt follows, so the phase stays `dropped`.
+   */
+  const rejoin = (): Promise<void> => join('rejoin')
+
+  async function join(mode: 'join' | 'rejoin'): Promise<void> {
+    const again = mode === 'rejoin'
+    if (rejoining || (again ? phase.value !== 'dropped' : busy.value || phase.value === 'live')) {
       return
     }
-    hasAgentSpoken.value = false
+    if (!again) hasAgentSpoken.value = false
     // Create/resume from the Connect gesture, before awaiting network or microphone prompts.
     if (!meterContext) {
       try {
@@ -300,31 +334,47 @@ export function useLiveSession(sessionId: () => string) {
         void meterContext.resume().catch(() => undefined)
       } catch { /* Audio analysis is optional on unsupported browsers. */ }
     }
-    error.value = ''
-    fallback.value = null
-    needsAudioUnlock.value = false
-    // Some Telegram desktop webviews ship without WebRTC: hand off to the browser right away.
-    if (platform.kind === 'telegram' && !isBrowserSupported()) {
-      fallback.value = 'device-error'
-      phase.value = 'idle'
-      return
-    }
-    phase.value = 'connecting'
-    if (platform.kind === 'telegram') {
-      const result = meterContext ? await preflight(meterContext) : 'playback-blocked'
-      if (disposed) return
-      if (result !== 'ok') {
+    if (!again) {
+      error.value = ''
+      fallback.value = null
+      needsAudioUnlock.value = false
+      // Some Telegram desktop webviews ship without WebRTC: hand off to the browser right away.
+      if (platform.kind === 'telegram' && !isBrowserSupported()) {
+        fallback.value = 'device-error'
         phase.value = 'idle'
-        if (result === 'playback-blocked') needsAudioUnlock.value = true
-        else fallback.value = result
         return
       }
+      phase.value = 'connecting'
+      if (platform.kind === 'telegram') {
+        const result = meterContext ? await preflight(meterContext) : 'playback-blocked'
+        if (disposed) return
+        if (result !== 'ok') {
+          phase.value = 'idle'
+          if (result === 'playback-blocked') needsAudioUnlock.value = true
+          else fallback.value = result
+          return
+        }
+      }
+    } else {
+      rejoining = true
     }
+    try {
+      await establish(again)
+    } finally {
+      rejoining = false
+    }
+  }
+
+  async function establish(again: boolean): Promise<void> {
+    const waiting = (): boolean => (again ? phase.value === 'dropped' : phase.value === 'connecting')
     const { data, error: err, response } = await api.POST('/api/sessions/{session_id}/token', {
       params: { path: { session_id: sessionId() } },
-    })
-    if (disposed || phase.value !== 'connecting') return
+    }).catch(() => ({ data: undefined, error: undefined, response: undefined }))
+    if (disposed || !waiting()) return
     if (!data) {
+      const closed = response?.status === 409
+      // While away, only a final answer ends the wait; a network or server failure is retried.
+      if (again && !closed && !isBlockedError(err) && !isQuotaError(err)) return
       await disconnectRoom()
       if (isBlockedError(err)) {
         error.value = blockedMessage(err)
@@ -337,11 +387,11 @@ export function useLiveSession(sessionId: () => string) {
         await useProfileStore().refresh()
         return
       }
-      error.value =
-        response.status === 409
-          ? i18n.global.t('session.closed')
-          : describeError(err, i18n.global.t('session.accessFailed'))
-      phase.value = response.status === 409 ? 'ended' : 'idle'
+      if (closed && again) closedWhileAway.value = true
+      else error.value = closed
+        ? i18n.global.t('session.closed')
+        : describeError(err, i18n.global.t('session.accessFailed'))
+      phase.value = closed ? 'ended' : 'idle'
       return
     }
     void useProfileStore().refresh()
@@ -367,18 +417,24 @@ export function useLiveSession(sessionId: () => string) {
         else await next.startAudio()
       } catch {
         if (!isCurrentRoom(next)) return
-        if (platform.kind !== 'telegram') throw new Error('Audio playback failed')
+        // A WebView or browser may refuse audio without a fresh gesture: offer the button.
         needsAudioUnlock.value = true
       }
       if (!isCurrentRoom(next)) return
-      if (platform.kind === 'telegram' && !next.canPlaybackAudio) needsAudioUnlock.value = true
+      if (!next.canPlaybackAudio) needsAudioUnlock.value = true
       phase.value = 'live'
+      const agent = agentParticipant()
+      if (agent) applyServerClock(agent)
       restartPlaybackStats(next)
     } catch (e) {
       if (!isCurrentRoom(connectingRoom ?? room.value)) return
+      await disconnectRoom()
+      if (again) {
+        phase.value = 'dropped'
+        return
+      }
       if (platform.kind === 'telegram') fallback.value = 'device-error'
       error.value = describeError(e, i18n.global.t('session.connectionFailed'))
-      await disconnectRoom()
       phase.value = 'idle'
       return
     }
@@ -393,20 +449,26 @@ export function useLiveSession(sessionId: () => string) {
       // Invoke both synchronously in this new gesture, before awaiting anything.
       await audioAttempt(() => Promise.all([meterContext?.resume(), room.value?.startAudio()]))
       if (!isCurrentRoom(current)) return
-      if (meterContext?.state !== 'running' || (room.value && !room.value.canPlaybackAudio)) {
-        fallback.value = 'playback-blocked'
-        needsAudioUnlock.value = false
+      // Without an AudioContext only Telegram (which relies on it) counts as blocked.
+      const contextBlocked = meterContext ? meterContext.state !== 'running' : platform.kind === 'telegram'
+      if (contextBlocked || (room.value && !room.value.canPlaybackAudio)) {
+        blockPlayback()
         return
       }
       needsAudioUnlock.value = false
-      if (!room.value) await connect()
+      // Leave a room that LiveKit is still restoring alone: connecting again would drop it.
+      if (!room.value || phase.value === 'dropped' || phase.value === 'idle') await connect()
       else await markReady()
     } catch {
-      if (isCurrentRoom(current)) {
-        needsAudioUnlock.value = false
-        fallback.value = 'playback-blocked'
-      }
+      if (isCurrentRoom(current)) blockPlayback()
     }
+  }
+
+  function blockPlayback(): void {
+    needsAudioUnlock.value = false
+    // Only Telegram has a handoff screen; elsewhere say what happened.
+    if (platform.kind === 'telegram') fallback.value = 'playback-blocked'
+    else error.value = i18n.global.t('session.audioBlocked')
   }
 
   async function setMic(enabled: boolean): Promise<void> {
@@ -487,9 +549,57 @@ export function useLiveSession(sessionId: () => string) {
     }
   }
 
+  // A locked screen or a minimized mini app drops the connection. Come back by ourselves as soon
+  // as the page is visible again, and keep trying with a growing pause while it stays dropped.
+  const REJOIN_BACKOFF_MS = [2000, 4000, 8000, 10000]
+  let rejoinTimer: ReturnType<typeof setTimeout> | undefined
+  let rejoinAttempt = 0
+
+  const pageVisible = (): boolean => document.visibilityState !== 'hidden'
+
+  function stopRejoin(): void {
+    clearTimeout(rejoinTimer)
+    rejoinTimer = undefined
+    rejoinAttempt = 0
+  }
+
+  function scheduleRejoin(delay: number): void {
+    clearTimeout(rejoinTimer)
+    rejoinTimer = setTimeout(() => void attemptRejoin(), delay)
+  }
+
+  async function attemptRejoin(): Promise<void> {
+    rejoinTimer = undefined
+    if (disposed || phase.value !== 'dropped' || !pageVisible() || rejoining) return
+    await rejoin()
+    if (disposed || phase.value !== 'dropped' || !pageVisible()) return
+    scheduleRejoin(REJOIN_BACKOFF_MS[Math.min(rejoinAttempt++, REJOIN_BACKOFF_MS.length - 1)]!)
+  }
+
+  /** The page came back (visible, online, mini app active): try at once. */
+  function nudgeRejoin(): void {
+    if (phase.value !== 'dropped' || !pageVisible() || rejoining) return
+    rejoinAttempt = 0
+    scheduleRejoin(0)
+  }
+
+  watch(phase, (value) => {
+    if (value === 'dropped') {
+      if (pageVisible()) scheduleRejoin(REJOIN_BACKOFF_MS[0]!)
+    } else stopRejoin()
+  })
+  const onVisibility = (): void => { if (pageVisible()) nudgeRejoin() }
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('online', nudgeRejoin)
+  const stopActivated = platform.onActivated(nudgeRejoin)
+
   // Leaving the page drops the connection; the reconnect window protects the interview.
   onBeforeUnmount(() => {
     disposed = true
+    stopRejoin()
+    document.removeEventListener('visibilitychange', onVisibility)
+    window.removeEventListener('online', nudgeRejoin)
+    stopActivated()
     void disconnectRoom()
   })
 
@@ -511,6 +621,7 @@ export function useLiveSession(sessionId: () => string) {
     liveHint,
     elapsedS,
     endedByTimer,
+    closedWhileAway,
     connect,
     setMic,
     request,

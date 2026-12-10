@@ -23,6 +23,8 @@ export interface Platform {
   colorScheme: Readonly<Ref<'light' | 'dark' | null>>
   setChromeColors(header: string, background: string): void
   guardClosing(on: boolean): void
+  /** The mini app became active again (Telegram `visibility_changed`); no-op outside Telegram. */
+  onActivated(callback: () => void): () => void
 }
 
 export class BrowserPlatform implements Platform {
@@ -38,6 +40,7 @@ export class BrowserPlatform implements Platform {
   readonly colorScheme = shallowRef(null)
   setChromeColors(): void {}
   guardClosing(): void {}
+  onActivated(): () => void { return () => {} }
 }
 
 export function hasTelegramLaunch(): boolean {
