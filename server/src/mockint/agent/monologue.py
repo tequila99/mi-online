@@ -15,7 +15,9 @@ logger = logging.getLogger(__name__)
 
 TRUNCATED_KEY = "interview_truncated"
 _CLOSERS = "\"')]}»\u201d\u2019"
-_ABBREVIATIONS = re.compile(r"\b(?:e\.g|i\.e|etc|vs)\.", re.IGNORECASE)
+_ABBREVIATIONS = re.compile(
+    r"(?:\b(?:e\.g|i\.e|etc|vs)|т\.\s?[едпкч]|и\s?др|и\s?пр|напр)\.", re.IGNORECASE
+)
 _NARRATIVE = re.compile(r"[.!][" + re.escape(_CLOSERS) + r"]*\s")
 
 type Piece = llm.ChatChunk | str | FlushSentinel

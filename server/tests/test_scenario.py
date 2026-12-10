@@ -159,6 +159,20 @@ def test_pause_beyond_the_budget_lets_the_clock_run_again() -> None:
     assert machine.is_over
 
 
+def test_several_pauses_share_one_budget() -> None:
+    clock = Clock()
+    machine = StageMachine(30 * 60, clock, pause_budget_s=100)
+    machine.start()
+    for _ in range(2):
+        machine.pause()
+        clock.now += 70
+        machine.resume()
+    assert machine.paused_total_s == pytest.approx(100)
+    assert machine.elapsed_s == pytest.approx(40)
+    machine.pause()
+    assert not machine.clock_frozen  # nothing is left to forgive
+
+
 def test_zero_budget_keeps_the_old_behaviour() -> None:
     clock = Clock()
     machine = StageMachine(30 * 60, clock)

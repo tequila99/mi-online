@@ -93,5 +93,5 @@ export function useScreenWakeLock(active: () => boolean) {
     release()
   })
 
-  return { prime }
+  return { prime, release }
 }

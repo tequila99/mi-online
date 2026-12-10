@@ -98,6 +98,7 @@ async def test_inactive_guard_changes_nothing() -> None:
         (" Great to meet you! Anything else?", True),
         (" Is there anything else?", False),
         (" Can you name e.g. a tool?", False),
+        (" Назовите, напр. Redis, или т.е. кэш?", False),
         (" It is fast.", False),
         ("", False),
     ],

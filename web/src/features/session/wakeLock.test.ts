@@ -26,6 +26,7 @@ beforeEach(() => {
   request = vi.fn(async () => new Sentinel())
   Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true })
   play = vi.fn(async () => undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined)
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play as never)
 })
 

@@ -92,11 +92,14 @@ const speaker = computed(() => live.phase.value !== 'live' ? 'idle'
     : live.micEnabled.value && (Math.max(...live.userBands.value) > 0.05 || live.userSpeaking.value) ? 'user' : 'idle')
 const inCall = computed(() => ['live', 'reconnecting'].includes(live.phase.value))
 const guardActive = computed(() => inCall.value || live.phase.value === 'connecting')
-const wake = useScreenWakeLock(() => guardActive.value)
+// A dropped candidate is coming back without a gesture, so the screen stays awake meanwhile.
+const wake = useScreenWakeLock(() => guardActive.value || live.phase.value === 'dropped')
 // Gesture handlers: the wake-lock video has to be primed before anything is awaited.
 function join(): void {
   wake.prime()
-  void live.connect()
+  void live.connect().then(() => {
+    if (!guardActive.value && live.phase.value !== 'dropped') wake.release()
+  })
 }
 function unlock(): void {
   wake.prime()

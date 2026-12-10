@@ -375,7 +375,11 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
 
     greeting_started = False
 
+    away_generation = 0  # a newer drop makes a pending welcome_back obsolete
+
     def pause_clock() -> None:
+        nonlocal away_generation
+        away_generation += 1
         director.pause()
         agent.reset_idle()
         if greeting_started and not agent.closing and ending is None:
@@ -386,6 +390,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
             publish_clock()
 
     async def welcome_back() -> None:
+        generation = away_generation
         if not greeting_started or agent.closing or ending is not None:
             director.resume()
             return
@@ -398,17 +403,20 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         except (TimeoutError, RuntimeError):
             if watcher.waiting or ctx.room.remote_participants.get(CANDIDATE_IDENTITY) is None:
                 return  # gone again, the pause stays
-        if watcher.waiting:
+        if watcher.waiting or generation != away_generation:
             return
         director.resume()
         agent.reset_idle()
         publish_clock()
         agent.allow_follow_up_once()
-        session.generate_reply(
-            instructions="The candidate lost the connection and is back. Welcome them back in "
-            "one short sentence. If they had already answered your last question, react to "
-            "that answer; otherwise repeat your last question."
-        )
+        try:
+            session.generate_reply(
+                instructions="The candidate lost the connection and is back. Welcome them back "
+                "in one short sentence. If they had already answered your last question, react "
+                "to that answer; otherwise repeat your last question."
+            )
+        except RuntimeError:
+            agent.deny_follow_up()
 
     watcher = ConnectionWatcher(
         identity=CANDIDATE_IDENTITY,
@@ -423,7 +431,11 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
 
     def reply_once(note: str) -> object:
         agent.allow_follow_up_once()
-        return session.generate_reply(instructions=note)
+        try:
+            return session.generate_reply(instructions=note)
+        except RuntimeError:
+            agent.deny_follow_up()
+            raise
 
     controls = SessionControls(
         candidate_identity=CANDIDATE_IDENTITY,
@@ -510,7 +522,8 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     agent.start_timer(session)
     session.input.set_audio_enabled(True)
     greeting_started = True
-    # Noise right after the microphone opens must not cancel the greeting.
+    # Noise right after the microphone opens must not cancel the greeting; it may ask twice.
+    agent.allow_follow_up_once()
     session.generate_reply(allow_interruptions=False)
     await mark_started(session_id, user_id, settings)
 

@@ -140,6 +140,9 @@ class InterviewerAgent(Agent):
         """The next reply may ask twice (welcome back, repeat): skip the monologue guard."""
         self._follow_up_allowed = True
 
+    def deny_follow_up(self) -> None:
+        self._follow_up_allowed = False
+
     def reset_idle(self) -> None:
         if self._farewell is not None:
             self._farewell.reset_idle()
