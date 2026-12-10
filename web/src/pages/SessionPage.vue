@@ -24,6 +24,7 @@ import { useLiveSession } from '@/composables/live-session'
 import { usePlatform } from '@/composables/platform'
 import { sessionBackKey } from '@/composables/useBackButton'
 import { useInterviewHint } from '@/features/session/useInterviewHint'
+import { useScreenWakeLock } from '@/features/session/wakeLock'
 import { useProfileStore } from '@/stores/profile'
 import { formatClock } from '@/shared/format'
 
@@ -91,6 +92,16 @@ const speaker = computed(() => live.phase.value !== 'live' ? 'idle'
     : live.micEnabled.value && (Math.max(...live.userBands.value) > 0.05 || live.userSpeaking.value) ? 'user' : 'idle')
 const inCall = computed(() => ['live', 'reconnecting'].includes(live.phase.value))
 const guardActive = computed(() => inCall.value || live.phase.value === 'connecting')
+const wake = useScreenWakeLock(() => guardActive.value)
+// Gesture handlers: the wake-lock video has to be primed before anything is awaited.
+function join(): void {
+  wake.prime()
+  void live.connect()
+}
+function unlock(): void {
+  wake.prime()
+  void live.unlockAudio()
+}
 let endDialog: ReturnType<typeof $q.dialog> | undefined
 let ending = false
 // Native Back must not leave a starting or running interview: it either asks to end it or waits.
@@ -166,6 +177,10 @@ watch(live.liveHint, hint.reset)
 
 watch(live.endedByTimer, (ended) => {
   if (ended) goToReport()
+})
+// The interview was closed while the candidate was away (reconnect window, timer).
+watch(live.closedWhileAway, (closed) => {
+  if (closed) goToReport()
 })
 
 const { registerInterval, removeInterval } = useInterval()
@@ -263,7 +278,7 @@ function goToReport(): void {
             :return-to="`/session/${props.id}`"
             :message="handoffMessage"
           />
-          <q-btn v-if="live.needsAudioUnlock.value" outline :label="t('handoff.unlock')" @click="live.unlockAudio" />
+          <q-btn v-if="live.needsAudioUnlock.value" outline :label="t('handoff.unlock')" @click="unlock" />
           <div v-if="live.error.value && !(platform.kind === 'telegram' && live.fallback.value)" class="text-negative text-center" role="alert">
             {{ live.error.value }}
           </div>
@@ -320,7 +335,7 @@ function goToReport(): void {
               rounded
               class="q-px-xl app-action app-mobile-wide"
               :label="live.phase.value === 'dropped' ? t('session.rejoin') : t('session.join')"
-              @click="live.connect"
+              @click="join"
             />
             <div class="text-caption text-grey-5 text-center">
               {{ t('session.equipment') }}
