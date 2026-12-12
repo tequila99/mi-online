@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -265,3 +266,38 @@ async def test_the_pick_is_random_but_stable_for_the_session() -> None:
     assert await _scenario_for("concurrency", "s", recent) == await _scenario_for(
         "concurrency", "s", recent
     )
+
+
+# Small talk and experience turns that once matched markers and aliases inside other words.
+CHATTER = [
+    "What was the most important thing you learned this year?",
+    "What challenges did you encounter on that project?",
+    "How did you handle two projects at the same time?",
+    "What are you most committed to in your work?",
+    "Did anything ever go missing in a release, and how did you notice?",
+    "Of course, tell me about your background and when you joined the team.",
+    "How do you keep a healthy work-life balance?",
+    "Have you ever been part of a mock interview before?",
+]
+
+
+def test_chatter_does_not_mark_scenarios_as_used() -> None:
+    text = " ".join(CHATTER).casefold()
+    for family in (*POSTGRES, *BACKEND, *NODE):
+        for scenario in family.scenarios:
+            assert not scenario.used_in(text), scenario.task
+
+
+async def test_chatter_does_not_exclude_concepts_from_the_session() -> None:
+    source = VariationQuestionSource([], seed="chatter")
+    for scope, families in (("postgres", POSTGRES), ("backend", BACKEND), ("node", NODE)):
+        suggestions = await source.suggest(
+            stage=InterviewStage.TECHNICAL,
+            scope=[scope],
+            tech_level=TechLevel.JUNIOR,
+            asked=CHATTER,
+            limit=len(families),
+        )
+        assert len(suggestions) == len(families), scope
+    brief = VariationQuestionSource(CHATTER, seed="chatter").brief
+    assert json.loads(brief.rsplit("\n", 1)[-1]) == {"recently_covered_concepts": []}

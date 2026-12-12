@@ -33,12 +33,19 @@ def _text(pieces: list[Piece]) -> str:
     return out
 
 
-def _dropped(pieces: list[Piece]) -> list[int]:
-    return [
-        p.delta.extra[TRUNCATED_KEY]
-        for p in pieces
-        if isinstance(p, llm.ChatChunk) and p.delta and p.delta.extra
-    ]
+def _dropped(pieces: list[Piece]) -> int | None:
+    """The cut the committed message records: the SDK merges delta.extra with dict.update."""
+    extra: dict[str, object] = {}
+    for p in pieces:
+        if isinstance(p, llm.ChatChunk) and p.delta and p.delta.extra:
+            extra.update(p.delta.extra)
+    return extra.get(TRUNCATED_KEY)  # type: ignore[return-value]
+
+
+def _marker(chars: int) -> llm.ChatChunk:
+    return llm.ChatChunk(
+        id="truncated", delta=llm.ChoiceDelta(role="assistant", extra={TRUNCATED_KEY: chars})
+    )
 
 
 @pytest.mark.parametrize(
@@ -50,6 +57,9 @@ def _dropped(pieces: list[Piece]) -> list[int]:
         "This concludes the interview.",
         "Thanks for your time, this interview is finished, goodbye.",
         "Our team will follow up with feedback soon.",
+        "We will send you detailed feedback by email.",
+        "That ends our interview for today.",
+        "That wraps up the technical part.",
     ],
 )
 def test_closing_sentences_are_recognised(sentence: str) -> None:
@@ -63,6 +73,9 @@ def test_closing_sentences_are_recognised(sentence: str) -> None:
         "Thank you for your answers.",
         "How would you send a notification when the job ends?",
         "What did you do when the hashes did not match?",
+        "Imagine a request that ends with a timeout, how would you retry it?",
+        "How would you send feedback to the user when the upload fails?",
+        "What happens to the lock when the transaction that ends with an error is retried?",
     ],
 )
 def test_ordinary_sentences_are_not_closings(sentence: str) -> None:
@@ -80,26 +93,47 @@ async def test_the_goodbye_from_the_ten_minute_interview_is_replaced_by_a_questi
     assert _text(out) == (
         "Thank you for your answers. What happens to a transaction if the connection drops?"
     )
-    assert _dropped(out) == [len("We will review them and get back to you soon. Have a good day.")]
+    assert _dropped(out) == len("We will review them and get back to you soon. Have a good day.")
 
 
 async def test_a_goodbye_after_a_question_is_dropped_without_a_replacement() -> None:
     out = await _run("Why that index? ", "Goodbye.", recover=("Should not be spoken?",))
     assert _text(out) == "Why that index? "
-    assert _dropped(out) == [len("Goodbye.")]
+    assert _dropped(out) == len("Goodbye.")
 
 
 async def test_a_replacement_that_closes_again_is_dropped_too() -> None:
     out = await _run("Have a good day.", recover=("Okay. ", "Bye."))
     assert _text(out) == "Okay. "
-    assert _dropped(out) == [len("Have a good day."), len("Bye.")]
+    assert _dropped(out) == len("Have a good day.") + len("Bye.")
+
+
+async def test_a_follow_up_cut_is_added_to_the_goodbye_cut() -> None:
+    out = await _run("Why that index? ", _marker(30), "Goodbye.")
+    assert _dropped(out) == 30 + len("Goodbye.")
+
+
+async def test_a_follow_up_cut_after_the_goodbye_is_kept() -> None:
+    out = await _run("Why that index? ", "Goodbye. ", "More?", _marker(12))
+    assert _dropped(out) == 12 + len("Goodbye. More?")
+
+
+async def test_a_follow_up_cut_in_the_replacement_is_kept() -> None:
+    out = await _run("Have a good day.", recover=("Why that index?", _marker(20)))
+    assert _text(out) == "Why that index?"
+    assert _dropped(out) == len("Have a good day.") + 20
+
+
+async def test_a_follow_up_cut_without_a_goodbye_passes_as_is() -> None:
+    out = await _run("Why that index?", _marker(25))
+    assert _dropped(out) == 25
 
 
 async def test_a_reply_without_a_goodbye_is_untouched() -> None:
     pieces = ("Interesting! ", "What part of Airflow ", "did you find most useful?")
     out = await _run(*pieces, recover=("Should not be spoken?",))
     assert _text(out) == "".join(pieces)
-    assert _dropped(out) == []
+    assert _dropped(out) is None
 
 
 async def test_a_sentence_streams_as_soon_as_it_ends() -> None:

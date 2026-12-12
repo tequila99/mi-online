@@ -2,14 +2,32 @@
 
 import json
 import random
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cache
 from uuid import UUID
 
 from mockint.domain.events import AgentTurnEvent
 from mockint.domain.records import SessionStatus
 from mockint.domain.session import InterviewStage, TechLevel
 from mockint.ports import SessionEventLog, SessionRepository
+
+
+@cache
+def _pattern(phrase: str) -> re.Pattern[str]:
+    stem = phrase.endswith("*")
+    return re.compile(r"\b" + re.escape(phrase.removesuffix("*")) + ("" if stem else r"\b"))
+
+
+def mentions(text: str, phrases: Sequence[str]) -> bool:
+    """``text`` (casefolded) contains one of the phrases as whole words.
+
+    A phrase ending with ``*`` is a stem: "transaction*" matches "transactions" too.
+    Plain substrings would find "import" in "important" and "commit" in "committed".
+    """
+    text = text.replace("\u2019", "'")  # the model writes curly apostrophes too
+    return any(_pattern(phrase).search(text) for phrase in phrases)
 
 
 @dataclass(frozen=True)
@@ -20,7 +38,7 @@ class Scenario:
     markers: tuple[str, ...] = ()
 
     def used_in(self, text: str) -> bool:
-        return any(marker in text for marker in self.markers)
+        return mentions(text, self.markers)
 
 
 @dataclass(frozen=True)
@@ -38,11 +56,10 @@ def _s(task: str, *markers: str) -> Scenario:
 POSTGRES = (
     QuestionFamily(
         "transactions",
-        ("transaction", "rollback", "roll back", "commit", "atomic"),
+        ("transaction*", "rollback*", "roll back", "rolled back", "commit", "atomic", "atomicity"),
         (
             _s(
                 "A multi-step change fails halfway: discuss atomicity and rollback.",
-                "halfway",
                 "several tables",
                 "multi-step",
             ),
@@ -53,13 +70,13 @@ POSTGRES = (
             ),
             _s(
                 "A batch import stops at row 500 of 1000: decide what should remain saved.",
-                "import",
-                "batch",
+                "batch import",
+                "row 500",
             ),
             _s(
                 "Money moves between two accounts and the server crashes in between.",
                 "two accounts",
-                "crashes",
+                "money transfer*",
             ),
             _s(
                 "A user signs up and their profile insert fails: avoid a half-created account.",
@@ -72,20 +89,25 @@ POSTGRES = (
     QuestionFamily(
         "concurrency",
         (
-            "concurren",
+            "concurren*",
             "isolation",
-            "race condition",
-            "same time",
-            "simultaneous",
+            "race condition*",
+            # Not "at the same time" alone: "two projects at the same time" is small talk.
+            "update the same",
+            "update it at the same time",
+            "simultaneous*",
             "for update",
             "last item",
             "double booking",
-            "lost update",
+            "lost update*",
         ),
         (
             _s(
                 "Two requests change the same balance: reason about concurrent updates.",
-                "balance",
+                "same balance",
+                "account balance",
+                "balance stays",
+                "'s balance",
             ),
             _s(
                 "Two buyers take the last item in stock: prevent selling it twice.",
@@ -96,30 +118,32 @@ POSTGRES = (
             _s(
                 "Two people book the same meeting room slot: prevent a double booking.",
                 "meeting room",
-                "booking",
+                "double booking",
             ),
             _s(
                 "Two admins edit the same article and one change silently disappears.",
-                "article",
-                "disappear",
+                "same article",
+                "silently disappear*",
             ),
-            _s("A page view counter loses increments under heavy traffic.", "counter"),
+            _s("A page view counter loses increments under heavy traffic.", "view counter*"),
         ),
     ),
     QuestionFamily(
         "joins",
-        ("join",),
+        # Not "join" alone: "when did you join the team" is small talk.
+        ("joins", "left join", "inner join", "outer join", "join the tables", "joining orders"),
         (
             _s(
                 "An optional related row is missing: choose how to join the tables.",
                 "no orders",
-                "matching",
-                "missing",
+                "no matching",
+                "related row",
             ),
             _s("List all products, including those that were never ordered.", "never ordered"),
             _s(
                 "Show each employee with their manager's name, where some have no manager.",
-                "manager",
+                "manager's name",
+                "no manager",
             ),
             _s(
                 "Find customers who registered but never placed an order.",
@@ -130,13 +154,13 @@ POSTGRES = (
                 "A report shows duplicated rows after joining orders and payments: explain why.",
                 "duplicated rows",
                 "duplicate rows",
-                "payments",
+                "orders and payments",
             ),
         ),
     ),
     QuestionFamily(
         "migration",
-        ("migration", "schema change", "rename a column", "new column"),
+        ("migration*", "schema change*", "rename a column", "new column"),
         (
             _s(
                 "Add a required column while the application keeps running.",
@@ -144,7 +168,12 @@ POSTGRES = (
                 "new column",
                 "not null",
             ),
-            _s("Rename a column that the running application still reads.", "rename"),
+            _s(
+                "Rename a column that the running application still reads.",
+                "rename a column",
+                "renamed column",
+                "renaming a column",
+            ),
             _s(
                 "A migration fails in production halfway: decide how to recover.",
                 "migration fails",
@@ -159,7 +188,7 @@ POSTGRES = (
                 "Add an index to a large busy table without blocking writes.",
                 "busy table",
                 "blocking writes",
-                "concurrently",
+                "index concurrently",
             ),
         ),
     ),
@@ -181,7 +210,7 @@ POSTGRES = (
             ),
             _s(
                 "A page was fast last month and is slow now: find out what changed.",
-                "last month",
+                "fast last month",
                 "what changed",
             ),
             _s(
@@ -192,37 +221,37 @@ POSTGRES = (
             _s(
                 "The same query is fast for one customer and slow for another.",
                 "for one customer",
-                "for another",
+                "slow for another",
             ),
-            _s("The database CPU is high: find which queries cause it.", "cpu"),
+            _s("The database CPU is high: find which queries cause it.", "database cpu"),
         ),
     ),
     QuestionFamily(
         "modelling",
         (
-            "normaliz",
-            "data model",
+            "normaliz*",
+            "data model*",
             "duplicate data",
             "addresses",
             "database tables",
             "design tables",
-            "enrol",
-            "categor",
+            "enrol*",
+            "categor*",
         ),
         (
-            _s("Model customers with several addresses and discuss duplication.", "address"),
+            _s("Model customers with several addresses and discuss duplication.", "addresses"),
             _s(
                 "Model students, courses and enrolments with a grade per enrolment.",
-                "student",
-                "course",
-                "enrol",
+                "student*",
+                # Not "course" alone: "of course".
+                "courses",
+                "enrol*",
             ),
-            _s("Model products that belong to several categories, with a main one.", "categor"),
+            _s("Model products that belong to several categories, with a main one.", "categor*"),
             _s(
                 "Model a blog with posts, comments and replies to comments.",
-                "comments",
-                "replies",
-                "blog",
+                "replies to comments",
+                "blog*",
             ),
             _s(
                 "Keep the price a customer paid even after the product price changes.",
@@ -235,24 +264,27 @@ POSTGRES = (
     ),
     QuestionFamily(
         "constraints",
-        ("primary key", "unique", "foreign key", "constraint", "negative"),
+        ("primary key*", "unique constraint*", "unique index*", "foreign key*", "constraint*"),
         (
             _s(
                 "Prevent invalid relationships when a customer is deleted; use a concrete example.",
-                "delete",
-                "removed",
-                "orphan",
+                "is deleted",
+                "orphan*",
             ),
             _s(
                 "Stop two users from registering with the same email, even under load.",
                 "same email",
                 "registering",
             ),
-            _s("Keep a product price from ever being negative or empty.", "negative"),
-            _s("Allow only one active subscription per user.", "subscription"),
+            _s(
+                "Keep a product price from ever being negative or empty.",
+                "being negative",
+                "negative price",
+            ),
+            _s("Allow only one active subscription per user.", "subscription*"),
             _s(
                 "An order references a product that no longer exists: prevent it.",
-                "no longer exist",
+                "no longer exist*",
             ),
         ),
     ),
@@ -280,7 +312,8 @@ POSTGRES = (
             ),
             _s(
                 "Search by email is slow, and emails are stored in mixed case.",
-                "email",
+                "by email",
+                "by their email",
                 "mixed case",
             ),
             _s(
@@ -296,13 +329,13 @@ BACKEND = (
     QuestionFamily(
         "idempotency",
         (
-            "idempoten",
-            "duplicate request",
+            "idempoten*",
+            "duplicate request*",
             "retry",
             "retries",
-            "webhook",
-            "double-click",
-            "double click",
+            "webhook*",
+            "double-click*",
+            "double click*",
             "same message",
         ),
         (
@@ -314,14 +347,13 @@ BACKEND = (
             ),
             _s(
                 "A payment webhook arrives three times: charge the customer only once.",
-                "webhook",
-                "charge",
+                "webhook*",
+                "charge the customer",
             ),
             _s(
                 "A user double-clicks Submit: make the second request harmless.",
-                "double-click",
-                "double click",
-                "submit",
+                "double-click*",
+                "double click*",
             ),
             _s(
                 "A queue delivers the same message twice: send the email only once.",
@@ -330,15 +362,15 @@ BACKEND = (
             ),
             _s(
                 "A mobile app resends a transfer after losing the connection.",
-                "mobile",
-                "resend",
+                "mobile app resend*",
+                "resend*",
             ),
         ),
     ),
     QuestionFamily(
         "validation",
-        # " validate" with a space: "invalidate" belongs to caching.
-        ("validation", " validate", "invalid input", "invalid data", "error message"),
+        # Whole words: "invalidate" belongs to caching.
+        ("validation", "validate", "invalid input", "invalid data", "error message*"),
         (
             _s(
                 "Decide where to validate an incoming request and how to explain an error.",
@@ -348,12 +380,12 @@ BACKEND = (
             _s(
                 "A form sends a birth date in the future: decide where to reject it.",
                 "birth date",
-                "in the future",
+                "date in the future",
             ),
             _s(
                 "A client sends a field your API does not know: decide what to do.",
                 "unknown field",
-                "does not know",
+                "api does not know",
                 "extra field",
             ),
             _s(
@@ -372,12 +404,11 @@ BACKEND = (
     QuestionFamily(
         "authorization",
         (
-            "authoriz",
-            "permission",
+            "authoriz*",
+            "permission*",
             "access control",
             "another customer",
             "another user",
-            "someone else",
         ),
         (
             _s(
@@ -392,9 +423,8 @@ BACKEND = (
             ),
             _s(
                 "A user changes an ID in the URL to see someone else's invoice: prevent it.",
-                "url",
-                "invoice",
-                "someone else",
+                "in the url",
+                "invoice*",
             ),
             _s(
                 "A support agent needs read-only access to customer accounts.",
@@ -411,32 +441,36 @@ BACKEND = (
     ),
     QuestionFamily(
         "observability",
-        ("logging", "logs", "monitor", "observability", "metric", "alert"),
+        ("logging", "logs", "monitor*", "observability", "metric*", "alert*"),
         (
             _s(
                 "Diagnose an intermittent server error using logs and measurements.",
-                "intermittent",
-                "from time to time",
+                "intermittent*",
             ),
-            _s("Users say the app is slow, but your dashboards look normal.", "dashboard"),
+            _s("Users say the app is slow, but your dashboards look normal.", "dashboard*"),
             _s(
                 "Decide what to log for a failed payment without leaking private data.",
                 "failed payment",
                 "private data",
                 "what to log",
             ),
-            _s("Choose an alert that wakes the team only for real problems.", "alert"),
+            _s(
+                "Choose an alert that wakes the team only for real problems.",
+                "alert that wakes",
+                "wakes the team",
+            ),
             _s(
                 "Follow one user request through several services to find an error.",
                 "several services",
-                "trace",
+                "tracing",
                 "request id",
             ),
         ),
     ),
     QuestionFamily(
         "testing",
-        ("test",),
+        # Not "test" alone: the experience angle may be "a testing or release lesson".
+        ("unit test*", "integration test*", "automated test*", "test coverage", "write tests"),
         (
             _s("Choose meaningful tests for a change to a business rule.", "business rule"),
             _s(
@@ -451,9 +485,10 @@ BACKEND = (
             ),
             _s(
                 "Test code that calls an external payment service.",
-                "external",
+                "external payment",
                 "payment service",
-                "mock",
+                # Not "mock" alone: this is a mock interview.
+                "mocking",
             ),
             _s(
                 "Decide what to test in an endpoint that writes to the database.",
@@ -464,24 +499,22 @@ BACKEND = (
     ),
     QuestionFamily(
         "caching",
-        ("cache", "caching", "stale"),
+        ("cache", "cached", "caching", "stale"),
         (
             _s(
                 "Cached data becomes stale: choose when and how to invalidate it.",
                 "stale",
-                "invalidat",
-                "fresh",
+                "invalidat*",
             ),
             _s(
                 "Choose what to cache on a busy product page and for how long.",
                 "product page",
                 "ttl",
-                "how long",
             ),
             _s(
                 "The cache expires and every request hits the database at once.",
-                "expires",
-                "at once",
+                "cache expires",
+                "hits the database",
             ),
             _s(
                 "A user changes their name, but the old one still shows for minutes.",
@@ -490,20 +523,21 @@ BACKEND = (
             ),
             _s(
                 "Decide whether to cache data that is different for every user.",
-                "every user",
+                "for every user",
                 "per user",
             ),
         ),
     ),
     QuestionFamily(
         "background work",
-        ("queue", "background", "worker", "scheduled job", "cron"),
+        # Not "background" alone: "your background" is small talk.
+        ("queue*", "background job*", "background task*", "worker*", "scheduled job*", "cron"),
         (
             _s(
                 "Move a slow operation out of an HTTP request and handle failure.",
                 "slow operation",
                 "out of the request",
-                "http request",
+                "out of an http request",
             ),
             _s(
                 "Send a welcome email after sign-up without slowing the response.",
@@ -524,28 +558,28 @@ BACKEND = (
     ),
     QuestionFamily(
         "api design",
-        ("pagination", "api design", "status code", "versioning", "filtering", "sorting"),
+        ("pagination", "api design", "status code*", "versioning", "filtering", "sorting"),
         (
             _s(
                 "Design an endpoint for a growing list and choose pagination behaviour.",
-                "paginat",
+                "paginat*",
                 "growing list",
             ),
             _s(
                 "Choose status codes for creating a resource that already exists.",
-                "status code",
+                "status code*",
                 "already exists",
             ),
             _s(
                 "Change a response field without breaking older mobile apps.",
-                "older",
-                "breaking",
+                "older mobile",
+                "breaking change*",
                 "versioning",
             ),
             _s("Design filtering and sorting for an orders list.", "filtering", "sorting"),
             _s(
                 "Design an endpoint to upload a file and check its processing status.",
-                "upload",
+                "upload a file",
                 "processing status",
             ),
         ),
@@ -554,14 +588,18 @@ BACKEND = (
 NODE = (
     QuestionFamily(
         "event loop",
-        ("event loop", "blocking", "cpu"),
+        ("event loop", "blocking code", "cpu-heavy", "cpu-bound"),
         (
             _s(
                 "A CPU-heavy task blocks requests: explain what to investigate and change.",
-                "cpu",
+                "cpu-heavy",
+                "cpu-bound",
             ),
-            _s("Hashing passwords makes all other requests slow: find out why.", "password"),
-            _s("A large JSON parse freezes the server for a second.", "json"),
+            _s(
+                "Hashing passwords makes all other requests slow: find out why.",
+                "hashing password*",
+            ),
+            _s("A large JSON parse freezes the server for a second.", "json parse", "large json"),
             _s(
                 "A synchronous file read sits in a request handler: decide what to change.",
                 "synchronous",
@@ -569,14 +607,14 @@ NODE = (
             ),
             _s(
                 "A timer fires much later than expected under load.",
-                "timer",
+                "timer fires",
                 "settimeout",
             ),
         ),
     ),
     QuestionFamily(
         "async errors",
-        ("promise", "async", "rejection", "await"),
+        ("promise*", "async", "rejection*", "await"),
         (
             _s(
                 "An asynchronous operation fails: handle its error without losing the request.",
@@ -589,15 +627,15 @@ NODE = (
             ),
             _s(
                 "One of three parallel calls fails: decide what to return to the user.",
-                "parallel",
+                "parallel calls",
                 "promise.all",
             ),
             _s(
                 "A forgotten await makes the code continue too early: find the bug.",
-                "forgot",
+                "forgotten await",
                 "missing await",
             ),
-            _s("An external call hangs forever: add a timeout and handle it.", "hangs"),
+            _s("An external call hangs forever: add a timeout and handle it.", "hangs forever"),
         ),
     ),
     QuestionFamily(
@@ -610,18 +648,18 @@ NODE = (
             ),
             _s(
                 "The database connection pool runs out after a few hours.",
-                "pool",
-                "runs out",
+                "connection pool",
+                "pool runs out",
             ),
             _s(
                 "Memory grows after every request and the process restarts daily.",
                 "memory grows",
-                "restarts",
+                "restarts daily",
             ),
             _s(
                 "Too many open files after the service runs for a while.",
                 "open files",
-                "file descriptor",
+                "file descriptor*",
             ),
             _s(
                 "Shut down the server without losing requests in progress.",
@@ -632,7 +670,7 @@ NODE = (
     ),
     QuestionFamily(
         "streams",
-        ("stream", "backpressure"),
+        ("stream*", "backpressure"),
         (
             _s(
                 "Process a large upload without loading the entire file into memory.",
@@ -649,7 +687,7 @@ NODE = (
                 "producer",
                 "consumer",
             ),
-            _s("Proxy a large file from storage to the user.", "proxy"),
+            _s("Proxy a large file from storage to the user.", "proxy a large file", "proxying"),
             _s(
                 "Read a huge log file line by line and count errors.",
                 "log file",
@@ -759,11 +797,7 @@ class VariationQuestionSource:
                     "recently_covered_concepts": [
                         family.name
                         for family in (*POSTGRES, *BACKEND, *NODE)
-                        if any(
-                            alias in text.casefold()
-                            for text in self.previous
-                            for alias in family.aliases
-                        )
+                        if any(mentions(text.casefold(), family.aliases) for text in self.previous)
                     ]
                 }
             )
@@ -784,12 +818,8 @@ class VariationQuestionSource:
         groups = families(scope)
         for group in groups:
             rng.shuffle(group)
-            group.sort(
-                key=lambda family: sum(
-                    any(alias in text for alias in family.aliases) for text in previous
-                )
-            )
-            group[:] = [f for f in group if not any(a in current for a in f.aliases)]
+            group.sort(key=lambda family: sum(mentions(text, family.aliases) for text in previous))
+            group[:] = [f for f in group if not mentions(current, f.aliases)]
         rng.shuffle(groups)
         result: list[str] = []
         while groups and len(result) < limit:
