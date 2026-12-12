@@ -197,3 +197,21 @@ def test_pause_before_start_and_repeated_calls_are_harmless() -> None:
     machine.resume()
     assert machine.elapsed_s == pytest.approx(0)
     assert machine.paused_total_s == pytest.approx(20)
+
+
+def test_a_reply_written_for_the_technical_stage_is_not_an_invite() -> None:
+    # 2bea5bbe, 6 Dec: a technical question started at 212 s, the stage changed at 215 s,
+    # and the question committed at 220 s counted as the invite to ask questions.
+    clock = Clock()
+    machine = StageMachine(15 * 60, clock)
+    machine.start()
+    clock.now += 15 * 60 - 30
+    machine.tick()
+    machine.note_interviewer_spoke(S.TECHNICAL)
+    assert machine.tick() is None
+    assert machine.stage is S.CANDIDATE_QUESTIONS
+
+    machine.note_interviewer_spoke(S.CANDIDATE_QUESTIONS)
+    change = machine.tick()
+    assert change is not None
+    assert change.to_stage is S.WRAP_UP

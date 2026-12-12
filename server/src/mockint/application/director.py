@@ -85,10 +85,13 @@ class InterviewDirector:
         """Call before each interviewer turn and on a timer; returns a change when due."""
         return self._machine.tick() if self.started else None
 
-    def note_asked(self, interviewer_text: str) -> None:
-        """Remember what the interviewer said, so the question bank can avoid repeats."""
+    def note_asked(self, interviewer_text: str, *, stage: InterviewStage | None = None) -> None:
+        """Remember what the interviewer said, so the question bank can avoid repeats.
+
+        ``stage`` is the stage the reply was written for, when known.
+        """
         self._asked.append(interviewer_text)
-        self._machine.note_interviewer_spoke()
+        self._machine.note_interviewer_spoke(stage)
 
     async def instructions(self) -> str:
         suggestions: list[str] = []
@@ -105,6 +108,7 @@ class InterviewDirector:
             profile=self._profile,
             suggestions=suggestions,
             session_brief=self._session_brief,
+            stage_remaining_s=self._machine.stage_remaining_s if self.started else None,
         )
 
     def user_turn_note(self, text: str, language: str | None = None) -> str | None:

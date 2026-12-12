@@ -102,6 +102,14 @@ class StageMachine:
         return max(0.0, self.duration_s - self.elapsed_s)
 
     @property
+    def stage_remaining_s(self) -> float:
+        """Time until the next stage is due by the clock; zero in the last stage."""
+        index = STAGE_ORDER.index(self.stage)
+        if index + 1 == len(STAGE_ORDER):
+            return 0.0
+        return max(0.0, self._starts[STAGE_ORDER[index + 1]] - self.elapsed_s)
+
+    @property
     def is_over(self) -> bool:
         return self._t0 is not None and self.elapsed_s >= self.duration_s
 
@@ -124,9 +132,16 @@ class StageMachine:
             self._paused_total += max(0.0, self._clock() - self._paused_since)
             self._paused_since = None
 
-    def note_interviewer_spoke(self) -> None:
-        """The interviewer said something; in the candidate-questions stage that is the invite."""
-        if self._stage is InterviewStage.CANDIDATE_QUESTIONS:
+    def note_interviewer_spoke(self, written_for: InterviewStage | None = None) -> None:
+        """The interviewer said something; in the candidate-questions stage that is the invite.
+
+        A reply written with an earlier stage's instructions (a technical question that
+        finishes after the stage changed) is not an invite. ``None``: assume the current stage.
+        """
+        if self._stage is InterviewStage.CANDIDATE_QUESTIONS and written_for in (
+            None,
+            InterviewStage.CANDIDATE_QUESTIONS,
+        ):
             self._questions_invited = True
 
     def tick(self) -> StageChange | None:
