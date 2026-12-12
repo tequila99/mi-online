@@ -101,6 +101,22 @@ async def test_director_asks_the_bank_only_in_the_technical_stage() -> None:
     assert bank.calls[0]["scope"] == ["postgres", "system design"]
 
 
+async def test_technical_prompt_says_how_much_time_is_left() -> None:
+    # bb5c9413: with no sense of time the model closed a 10-minute interview at 5 minutes.
+    clock = Clock()
+    director = InterviewDirector(_config(duration_min=10), clock=clock)
+    director.start()
+    assert "planned for technical questions" not in await director.instructions()
+
+    starts = stage_starts(10 * 60)
+    clock.now += starts[InterviewStage.TECHNICAL] + 1
+    assert director.tick() is not None
+    assert "About 5 more minutes are planned" in await director.instructions()
+
+    clock.now += starts[InterviewStage.CANDIDATE_QUESTIONS] - starts[InterviewStage.TECHNICAL] - 20
+    assert "planned for technical questions" not in await director.instructions()
+
+
 def test_user_turn_note_only_for_russian() -> None:
     director = InterviewDirector(_config(), clock=Clock())
     assert director.user_turn_note("I used Postgres") is None

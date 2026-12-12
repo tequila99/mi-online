@@ -43,6 +43,7 @@ class TextInterview:
     async def _reply(self, *, note: str | None) -> AsyncIterator[str]:
         if (change := self.director.tick()) is not None:
             self.changes.append(change)
+        stage = self.director.stage
         system = await self.director.instructions()
         messages = [ChatMessage(role="system", content=system), *self.history]
         if note:
@@ -53,4 +54,4 @@ class TextInterview:
             yield delta
         reply = "".join(parts)
         self.history.append(ChatMessage(role="assistant", content=reply))
-        self.director.note_asked(reply)
+        self.director.note_asked(reply, stage=stage)

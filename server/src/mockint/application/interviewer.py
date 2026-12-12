@@ -97,6 +97,17 @@ NO_EARLY_END = (
     "transcript of their speech can be wrong, and they can end the session with a button."
 )
 
+
+def time_left_note(minutes: int) -> str:
+    """The model does not see the clock and otherwise ends after a few questions."""
+    unit = "minute" if minutes == 1 else "minutes"
+    return (
+        f"About {minutes} more {unit} are planned for technical questions. The number of "
+        "questions is not fixed: keep asking new ones, and never summarise or thank the "
+        "candidate as if the interview were ending."
+    )
+
+
 UNCLEAR_SPEECH = (
     "If a reply is unclear, garbled or looks like another language, assume a "
     "speech-recognition error. Say you did not catch the last part and ask them to "
@@ -144,6 +155,7 @@ def build_instructions(
     profile: CVProfile | None = None,
     suggestions: list[str] | None = None,
     session_brief: str = "",
+    stage_remaining_s: float | None = None,
 ) -> str:
     """The full system prompt for the current moment of the interview."""
     scope = ", ".join(config.scope)
@@ -167,6 +179,9 @@ def build_instructions(
     ]
     if stage is not InterviewStage.WRAP_UP:
         sections.insert(-1, NO_EARLY_END)
+    minutes = round(stage_remaining_s / 60) if stage_remaining_s is not None else 0
+    if stage is InterviewStage.TECHNICAL and minutes >= 1:
+        sections.insert(-1, time_left_note(minutes))
     if context := interview_context(config):
         sections.insert(
             1, context + " Use these details naturally when introducing yourself or the role."

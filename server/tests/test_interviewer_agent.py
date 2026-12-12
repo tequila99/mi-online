@@ -111,8 +111,14 @@ async def test_russian_speech_adds_a_system_note(
     assert "continue in English" in (last.text_content or "")
 
 
+def _is_stage_mark(chunk: object) -> bool:
+    return isinstance(chunk, llm.ChatChunk) and chunk.id == "stage"
+
+
 async def _run(agent: InterviewerAgent, context: llm.ChatContext) -> list[object]:
-    return [chunk async for chunk in agent.llm_node(context, [], ModelSettings())]
+    """The reply without the leading stage mark (tested on its own)."""
+    chunks = [chunk async for chunk in agent.llm_node(context, [], ModelSettings())]
+    return [chunk for chunk in chunks if not _is_stage_mark(chunk)]
 
 
 def _hint_agent(
@@ -156,6 +162,7 @@ async def test_reply_stream_is_untouched_and_the_hint_is_a_separate_request(
 
     monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
     stream = agent.llm_node(context, [], ModelSettings())
+    assert _is_stage_mark(await anext(stream))
     assert await anext(stream) == "How would "
     assert messages == [("pending", None)]
     rest = [chunk async for chunk in stream]
@@ -268,7 +275,7 @@ async def test_greeting_request_gets_a_synthetic_user_turn(
         yield "Hello."
 
     monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
-    assert [chunk async for chunk in agent.llm_node(context, [], ModelSettings())] == ["Hello."]
+    assert await _run(agent, context) == ["Hello."]
     assert _roles(prompts[0]) == ["system", "user"]
     assert prompts[0].items[-1].text_content == SYNTHETIC_USER_TURN  # type: ignore[union-attr]
     assert _roles(context) == ["system"]  # the session history is untouched
@@ -467,6 +474,65 @@ async def test_a_self_answering_reply_is_cut_and_marked(
         c.delta.extra for c in chunks if isinstance(c, llm.ChatChunk) and c.delta and c.delta.extra
     ]
     assert marks == [{"interview_truncated": len(" To speed reads. What next?")}]
+    await recorder.close("user")
+
+
+async def test_an_early_goodbye_is_replaced_by_a_reply_told_to_go_on(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mockint.agent.early_close import CONTINUE_NOTE
+
+    agent, clock, recorder = setup
+    clock.now += stage_starts(30 * 60)[InterviewStage.TECHNICAL] + 1
+    assert agent._director.tick() is not None
+    prompts: list[llm.ChatContext] = []
+
+    async def generate(
+        _agent: Agent, prompt: llm.ChatContext, _tools: list[llm.Tool], _settings: ModelSettings
+    ) -> AsyncIterator[str]:
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            yield "Thanks. "
+            yield "We will get back to you soon."
+        else:
+            yield "How would you test it?"
+
+    monkeypatch.setattr(Agent.default, "llm_node", staticmethod(generate))
+    assert _spoken(await _run(agent, _ctx(agent))) == "Thanks. How would you test it?"
+    assert prompts[1].items[-1].text_content == CONTINUE_NOTE  # type: ignore[union-attr]
+    await recorder.close("user")
+
+
+async def test_goodbye_is_not_guarded_in_the_candidate_questions_stage(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, clock, recorder = setup
+    clock.now += stage_starts(30 * 60)[InterviewStage.CANDIDATE_QUESTIONS] + 1
+    assert agent._director.tick() is not None
+    pieces = ("About ten people. ", "Have a good day.")
+    assert _spoken(await _drive(agent, monkeypatch, *pieces)) == "".join(pieces)
+    await recorder.close("user")
+
+
+async def test_a_reply_is_marked_with_the_stage_it_was_written_for(
+    setup: tuple[InterviewerAgent, Clock, SessionRecorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mockint.agent.interviewer_agent import STAGE_KEY, reply_stage
+
+    agent, clock, recorder = setup
+    clock.now += stage_starts(30 * 60)[InterviewStage.TECHNICAL] + 1
+    assert agent._director.tick() is not None
+    await _drive(agent, monkeypatch, "Why index?")  # installs the fake model
+    chunks = [chunk async for chunk in agent.llm_node(_ctx(agent), [], ModelSettings())]
+    assert _is_stage_mark(chunks[0])
+    extra: dict[str, object] = {}
+    for chunk in chunks:
+        if isinstance(chunk, llm.ChatChunk) and chunk.delta and chunk.delta.extra:
+            extra.update(chunk.delta.extra)
+    assert extra[STAGE_KEY] == "technical"
+    message = llm.ChatMessage(role="assistant", content=["Why index?"], extra=extra)
+    assert reply_stage(message) is InterviewStage.TECHNICAL
+    assert reply_stage(llm.ChatMessage(role="assistant", content=["Hi"])) is None
     await recorder.close("user")
 
 

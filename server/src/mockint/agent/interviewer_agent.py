@@ -19,6 +19,7 @@ from livekit.agents import Agent, AgentSession, FlushSentinel, ModelSettings, St
 from livekit.agents.voice.generation import update_instructions as update_ctx_instructions
 
 from mockint.agent.audio_buffer import buffer_audio_start
+from mockint.agent.early_close import CONTINUE_NOTE, guard_early_close
 from mockint.agent.farewell import Farewell
 from mockint.agent.monologue import guard_follow_up
 from mockint.agent.recorder import SessionRecorder
@@ -37,6 +38,13 @@ SuggestHint = Callable[[list[tuple[str, str]], str], Awaitable[str | None]]
 # Some chat templates reject a request without any user message, which
 # is the case for the opening greeting and for replies driven only by instructions.
 SYNTHETIC_USER_TURN = "(The candidate is listening.)"
+# ChatMessage.extra key: the stage whose instructions the reply was generated with.
+STAGE_KEY = "interview_stage"
+
+
+def reply_stage(message: llm.ChatMessage) -> InterviewStage | None:
+    value = message.extra.get(STAGE_KEY)
+    return InterviewStage(value) if isinstance(value, str) else None
 
 
 def with_user_turn(chat_ctx: llm.ChatContext) -> llm.ChatContext:
@@ -163,6 +171,12 @@ class InterviewerAgent(Agent):
     ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
         if self.closing:
             return
+        # A reply commits after it is spoken, possibly in the next stage. The stage it was
+        # written for decides whether it invited the candidate's questions.
+        yield llm.ChatChunk(
+            id="stage",
+            delta=llm.ChoiceDelta(role="assistant", extra={STAGE_KEY: self._director.stage.value}),
+        )
         spoken: list[str] = []
         async for chunk in self._reply_node(chat_ctx, tools, model_settings):
             if isinstance(chunk, str):
@@ -189,11 +203,25 @@ class InterviewerAgent(Agent):
             not in (InterviewStage.CANDIDATE_QUESTIONS, InterviewStage.WRAP_UP)
         )
         self._follow_up_allowed = False
+        # Before the candidate's questions a goodbye is always premature.
+        early = not self.closing and self._director.stage in (
+            InterviewStage.SMALL_TALK,
+            InterviewStage.EXPERIENCE,
+            InterviewStage.TECHNICAL,
+        )
+
+        def respond(ctx: llm.ChatContext) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
+            return guard_follow_up(
+                Agent.default.llm_node(self, ctx, tools, model_settings), active=guarded
+            )
+
+        def go_on() -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
+            ctx = context.copy()
+            ctx.add_message(role="system", content=CONTINUE_NOTE)
+            return respond(ctx)
 
         def generate() -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
-            return guard_follow_up(
-                Agent.default.llm_node(self, context, tools, model_settings), active=guarded
-            )
+            return guard_early_close(respond(context), active=early, recover=go_on)
 
         if (send := self._on_hint) is None or self._suggest_hint is None:
             async for chunk in generate():

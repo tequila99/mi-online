@@ -35,14 +35,23 @@ from mockint.adapters.postgres.repositories import (
 from mockint.agent.connection import ConnectionWatcher
 from mockint.agent.controls import ControlError, SessionControls
 from mockint.agent.handshake import await_client_ready
-from mockint.agent.interviewer_agent import HintState, InterviewerAgent, dialogue_turns
+from mockint.agent.interviewer_agent import (
+    HintState,
+    InterviewerAgent,
+    dialogue_turns,
+    reply_stage,
+)
 from mockint.agent.plugins.stt import is_permanent
 from mockint.agent.recorder import EndReason, SessionRecorder
 from mockint.agent.session import RecorderBinding, TurnSettings, build_session, finish
 from mockint.agent.turn_detection import TranscriptAwareTurnDetector
 from mockint.application.director import InterviewDirector
 from mockint.application.interview_assistant import InterviewAssistant
-from mockint.application.question_plan import VariationQuestionSource, recent_questions
+from mockint.application.question_plan import (
+    VariationQuestionSource,
+    flatten_history,
+    recent_questions,
+)
 from mockint.application.session_naming import config_from_metadata, session_id_from_room
 from mockint.bootstrap.groq import groq_client, ssl_context
 from mockint.bootstrap.llm import build_chat_llm
@@ -136,7 +145,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
     user_id, cv_profile = await load_candidate(session_id, settings)
     history_engine = create_engine(settings.database_url)
     try:
-        previous_questions = await recent_questions(
+        history = await recent_questions(
             sessions=PostgresSessionRepository(create_session_factory(history_engine)),
             events=JsonlSessionEventLog(sessions_root),
             user_id=user_id,
@@ -145,10 +154,12 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
         )
     except Exception:
         logger.warning("could not load question history for %s", session_id, exc_info=True)
-        previous_questions = []
+        history = []
     finally:
         await history_engine.dispose()
-    question_source = VariationQuestionSource(previous_questions, seed=str(session_id))
+    question_source = VariationQuestionSource(
+        flatten_history(history), seed=str(session_id), recent_sessions=history
+    )
     recorder = SessionRecorder(
         session_id=session_id,
         user_id=user_id,
@@ -265,7 +276,7 @@ async def interview(ctx: JobContext, *, settings: Settings) -> None:
             and event.item.role == "assistant"
             and event.item.text_content
         ):
-            director.note_asked(event.item.text_content)
+            director.note_asked(event.item.text_content, stage=reply_stage(event.item))
 
     hint_updates: asyncio.Queue[tuple[HintState, str | None]] = asyncio.Queue()
 
